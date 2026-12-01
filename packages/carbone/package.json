@@ -37,7 +37,7 @@
     "debug": "=4.4.3",
     "echarts": "=6.1.0",
     "htmlparser2": "=10.1.0",
-    "image-size": "=2.0.4",
+    "image-size": "=2.2.0",
     "yauzl": "=2.10.0",
     "yazl": "=3.3.1"
   },

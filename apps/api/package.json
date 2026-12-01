@@ -28,7 +28,7 @@
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.7",
     "fastify-type-provider-zod": "^7.0.0",
-    "ioredis": "^5.11.1",
+    "ioredis": "^6.1.0",
     "jose": "^6.2.13",
     "jszip": "^3.10.2",
     "ldapts": "^9.2.0",

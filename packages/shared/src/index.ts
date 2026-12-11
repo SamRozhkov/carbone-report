@@ -75,6 +75,8 @@ export const TemplateParamFields = z.object({
   options: z.array(SelectOption).min(1).nullable(),
   /** Только для type=query: запрос вариантов к источнику шаблона; :name — ссылки на другие параметры. */
   sql: z.string().nullable().default(null),
+  /** Только для type=query: подключение, в котором выполняется sql. */
+  datasourceId: z.uuid().optional(),
   multiple: z.boolean().default(false),
 });
 
@@ -91,10 +93,12 @@ export const refineTemplateParam = (
     const ro = readOnlyIssue(p.sql);
     if (ro) issue('sql', ro.message, ro.params);
     if (p.options !== null) issue('options', 'v:param.sqlNoOptions');
+    if (!p.datasourceId) issue('datasourceId', 'v:param.datasourceRequired');
     if (Array.isArray(p.defaultValue) && !p.multiple)
       issue('defaultValue', 'v:param.multipleDefaults');
   } else {
     if (p.sql !== null) issue('sql', 'v:param.sqlOnlyQuery');
+    if (p.datasourceId) issue('datasourceId', 'v:param.datasourceForbidden');
     if (p.multiple) issue('multiple', 'v:param.multipleOnlyQuery');
     if (Array.isArray(p.defaultValue)) issue('defaultValue', 'v:param.invalidValue');
   }
@@ -124,6 +128,8 @@ export const TemplateQuery = z.object({
       if (ro) ctx.addIssue({ code: 'custom', message: ro.message, params: ro.params });
     }),
   mode: QueryMode,
+  /** Подключение, в котором выполняется запрос. */
+  datasourceId: z.uuid(),
 });
 export type TemplateQuery = z.infer<typeof TemplateQuery>;
 
@@ -423,7 +429,12 @@ export type RenderBody = z.infer<typeof RenderBody>;
 export const PreviewBody = z.object({ params: ParamsInput, mode: z.enum(['data', 'pdf']) });
 export type PreviewBody = z.infer<typeof PreviewBody>;
 
-export const RunQueryBody = z.object({ sql: z.string().trim().min(1), params: ParamsInput });
+export const RunQueryBody = z.object({
+  sql: z.string().trim().min(1),
+  params: ParamsInput,
+  /** Подключение, в котором выполняется запрос. */
+  datasourceId: z.uuid().optional(),
+});
 export type RunQueryBody = z.infer<typeof RunQueryBody>;
 
 export const RunQueryResult = z.object({

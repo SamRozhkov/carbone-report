@@ -165,7 +165,7 @@ describe('удаление пользователя', () => {
 describe('запись об ошибке генерации', () => {
   it('SQL-ошибка: сохраняются разрешённые параметры', async () => {
     const id = await createTemplate(t, admin.cookie, dsId, {
-      queries: [{ key: 'q', mode: 'list', sql: 'select nope' }],
+      queries: [{ key: 'q', mode: 'list', sql: 'select nope', datasourceId: dsId }],
       params: [
         {
           name: 'a',

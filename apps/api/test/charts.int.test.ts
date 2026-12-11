@@ -42,7 +42,8 @@ const putQueries = (id: string, body: object) =>
     method: 'PUT',
     url: `/api/templates/${id}/queries`,
     headers: { cookie: admin },
-    payload: body,
+    // По умолчанию запрос выполняется в подключении шаблона.
+    payload: (body as { datasourceId?: string }[]).map((q) => ({ datasourceId: dsId, ...q })),
   });
 const previewData = (id: string) =>
   t.app.inject({

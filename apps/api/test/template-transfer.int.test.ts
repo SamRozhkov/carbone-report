@@ -135,8 +135,8 @@ async function dbTemplateIds(t: TestApp): Promise<Set<string>> {
 async function richTemplate(name: string): Promise<string> {
   const id = await createTemplate(a, adminA, dsA, {
     queries: [
-      { key: 'rows', sql: 'select 1 as x', mode: 'list' },
-      { key: 'head', sql: 'select 2 as y', mode: 'single' },
+      { key: 'rows', sql: 'select 1 as x', mode: 'list', datasourceId: dsA },
+      { key: 'head', sql: 'select 2 as y', mode: 'single', datasourceId: dsA },
     ],
     params: [
       {

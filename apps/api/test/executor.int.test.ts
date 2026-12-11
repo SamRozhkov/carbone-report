@@ -11,6 +11,9 @@ let onePool: pg.Pool;
 let srcConn: Awaited<ReturnType<typeof createSourceDatabase>>;
 const limits = { timeoutMs: 1000, maxRows: 5 };
 
+// Исполнитель выполняет запросы в переданном пуле: id подключения из объекта пока не используется.
+const ANY_DS = '00000000-0000-0000-0000-000000000000';
+
 beforeAll(async () => {
   const src = await createSourceDatabase(`
     create table orders(id int primary key, total numeric, created date);
@@ -54,8 +57,9 @@ describe('runQueries', () => {
           key: 'orders',
           mode: 'list',
           sql: 'select id, total from orders where created >= :from order by id',
+          datasourceId: ANY_DS,
         },
-        { key: 'company', mode: 'single', sql: 'select name from company' },
+        { key: 'company', mode: 'single', sql: 'select name from company', datasourceId: ANY_DS },
       ],
       { from: '2026-01-03' },
       limits,
@@ -78,7 +82,7 @@ describe('runQueries', () => {
     const [r] = await runQueries(
       pool,
       'src',
-      [{ key: 'o', mode: 'list', sql: 'select id from orders where false' }],
+      [{ key: 'o', mode: 'list', sql: 'select id from orders where false', datasourceId: ANY_DS }],
       {},
       limits,
     );
@@ -90,7 +94,7 @@ describe('runQueries', () => {
       runQueries(
         pool,
         'src',
-        [{ key: 'w', mode: 'list', sql: 'select * from write_company()' }],
+        [{ key: 'w', mode: 'list', sql: 'select * from write_company()', datasourceId: ANY_DS }],
         {},
         limits,
       ),
@@ -106,7 +110,14 @@ describe('runQueries', () => {
       runQueries(
         pool,
         'src',
-        [{ key: 'w', mode: 'list', sql: "insert into company values ('x') returning *" }],
+        [
+          {
+            key: 'w',
+            mode: 'list',
+            sql: "insert into company values ('x') returning *",
+            datasourceId: ANY_DS,
+          },
+        ],
         {},
         limits,
       ),
@@ -119,14 +130,26 @@ describe('runQueries', () => {
 
   it('statement_timeout → TIMEOUT 504', async () => {
     const e = await err(
-      runQueries(pool, 'src', [{ key: 's', mode: 'list', sql: 'select sleep_for(3)' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 's', mode: 'list', sql: 'select sleep_for(3)', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect([e.code, e.status]).toEqual(['TIMEOUT', 504]);
   });
 
   it('превышение maxRows в list → TOO_MANY_ROWS', async () => {
     const e = await err(
-      runQueries(pool, 'src', [{ key: 'big', mode: 'list', sql: 'select n from big' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'big', mode: 'list', sql: 'select n from big', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect(e.code).toBe('TOO_MANY_ROWS');
     expect(e.message).toBe('запрос "big" вернул больше 5 строк');
@@ -136,7 +159,7 @@ describe('runQueries', () => {
     const [r] = await runQueries(
       pool,
       'src',
-      [{ key: 'b', mode: 'single', sql: 'select n from big order by n' }],
+      [{ key: 'b', mode: 'single', sql: 'select n from big order by n', datasourceId: ANY_DS }],
       {},
       limits,
     );
@@ -145,7 +168,13 @@ describe('runQueries', () => {
 
   it('синтаксическая ошибка → SQL_ERROR с ключом запроса', async () => {
     const e = await err(
-      runQueries(pool, 'src', [{ key: 'bad', mode: 'list', sql: 'select 1 from' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'bad', mode: 'list', sql: 'select 1 from', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect(e.code).toBe('SQL_ERROR');
     expect(e.message).toMatch(/^запрос "bad": /);
@@ -155,14 +184,26 @@ describe('runQueries', () => {
 
   it('имя из прототипа (:toString) не считается параметром → CONFIG', async () => {
     const e = await err(
-      runQueries(pool, 'src', [{ key: 'q', mode: 'list', sql: 'select :toString' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'q', mode: 'list', sql: 'select :toString', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect(e.code).toBe('CONFIG');
   });
 
   it('неизвестный параметр → CONFIG', async () => {
     const e = await err(
-      runQueries(pool, 'src', [{ key: 'q', mode: 'list', sql: 'select :nope' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'q', mode: 'list', sql: 'select :nope', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect(e.code).toBe('CONFIG');
     expect(e.message).toBe('запрос "q": неизвестный параметр :nope');
@@ -172,7 +213,7 @@ describe('runQueries', () => {
     const [r] = await runQueries(
       pool,
       'src',
-      [{ key: 'q', mode: 'single', sql: 'select :v::text as v' }],
+      [{ key: 'q', mode: 'single', sql: 'select :v::text as v', datasourceId: ANY_DS }],
       { v: "'; drop table orders; --" },
       limits,
     );
@@ -184,7 +225,13 @@ describe('runQueries', () => {
   it('недоступный источник → DATASOURCE_UNAVAILABLE 502', async () => {
     const dead = new pg.Pool({ host: '127.0.0.1', port: 1, connectionTimeoutMillis: 500 });
     const e = await err(
-      runQueries(dead, 'Склад', [{ key: 'q', mode: 'list', sql: 'select 1' }], {}, limits),
+      runQueries(
+        dead,
+        'Склад',
+        [{ key: 'q', mode: 'list', sql: 'select 1', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect([e.code, e.status, e.message]).toEqual([
       'DATASOURCE_UNAVAILABLE',
@@ -196,12 +243,18 @@ describe('runQueries', () => {
 
   it('после ошибки соединение возвращается в пул исправным', async () => {
     await err(
-      runQueries(pool, 'src', [{ key: 'bad', mode: 'list', sql: 'select 1 from' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'bad', mode: 'list', sql: 'select 1 from', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     const [r] = await runQueries(
       pool,
       'src',
-      [{ key: 'ok', mode: 'single', sql: 'select 1 as x' }],
+      [{ key: 'ok', mode: 'single', sql: 'select 1 as x', datasourceId: ANY_DS }],
       {},
       limits,
     );
@@ -214,6 +267,7 @@ describe('целостность транзакции', () => {
     key: 'w',
     mode: 'list' as const,
     sql: "insert into company values ('x') returning *",
+    datasourceId: ANY_DS,
   };
   const companyCount = async () =>
     (await pool.query('select count(*)::int as n from company')).rows[0].n as number;
@@ -223,7 +277,13 @@ describe('целостность транзакции', () => {
     async (sql) => {
       const before = await companyCount();
       const e = await err(
-        runQueries(pool, 'src', [{ key: 'c', mode: 'list', sql }, insert], {}, limits),
+        runQueries(
+          pool,
+          'src',
+          [{ key: 'c', mode: 'list', sql, datasourceId: ANY_DS }, insert],
+          {},
+          limits,
+        ),
       );
       expect([e.code, e.status, e.message]).toEqual([
         'SQL_ERROR',
@@ -251,6 +311,7 @@ describe('целостность транзакции', () => {
             key: 's',
             mode: 'single',
             sql: "select current_setting('standard_conforming_strings') as v, 'a\\' as b",
+            datasourceId: ANY_DS,
           },
         ],
         {},
@@ -266,14 +327,21 @@ describe('целостность транзакции', () => {
     await runQueries(
       onePool,
       'src',
-      [{ key: 's', mode: 'single', sql: 'select evil_path()' }],
+      [{ key: 's', mode: 'single', sql: 'select evil_path()', datasourceId: ANY_DS }],
       {},
       limits,
     );
     const [r] = await runQueries(
       onePool,
       'src',
-      [{ key: 'p', mode: 'single', sql: "select current_setting('search_path') as sp" }],
+      [
+        {
+          key: 'p',
+          mode: 'single',
+          sql: "select current_setting('search_path') as sp",
+          datasourceId: ANY_DS,
+        },
+      ],
       {},
       limits,
     );
@@ -284,7 +352,7 @@ describe('целостность транзакции', () => {
     await runQueries(
       onePool,
       'src',
-      [{ key: 'l', mode: 'single', sql: 'select lock42()' }],
+      [{ key: 'l', mode: 'single', sql: 'select lock42()', datasourceId: ANY_DS }],
       {},
       limits,
     );
@@ -296,6 +364,7 @@ describe('целостность транзакции', () => {
           key: 'n',
           mode: 'single',
           sql: "select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()",
+          datasourceId: ANY_DS,
         },
       ],
       {},
@@ -308,7 +377,7 @@ describe('целостность транзакции', () => {
     await runQueries(
       onePool,
       'src',
-      [{ key: 'p', mode: 'single', sql: 'select prep_zz()' }],
+      [{ key: 'p', mode: 'single', sql: 'select prep_zz()', datasourceId: ANY_DS }],
       {},
       limits,
     );
@@ -320,6 +389,7 @@ describe('целостность транзакции', () => {
           key: 'n',
           mode: 'single',
           sql: "select count(*)::int as n from pg_prepared_statements where name = 'zz'",
+          datasourceId: ANY_DS,
         },
       ],
       {},
@@ -334,7 +404,7 @@ describe('целостность транзакции', () => {
       runQueries(
         onePool,
         'src',
-        [{ key: 'p', mode: 'single', sql: 'prepare zz as select 1' }],
+        [{ key: 'p', mode: 'single', sql: 'prepare zz as select 1', datasourceId: ANY_DS }],
         {},
         limits,
       ),
@@ -356,18 +426,36 @@ describe('целостность транзакции', () => {
 
 describe('устойчивость', () => {
   const ok = () =>
-    runQueries(pool, 'src', [{ key: 'ok', mode: 'single', sql: 'select 1 as x' }], {}, limits);
+    runQueries(
+      pool,
+      'src',
+      [{ key: 'ok', mode: 'single', sql: 'select 1 as x', datasourceId: ANY_DS }],
+      {},
+      limits,
+    );
 
   it('после TIMEOUT следующий запрос проходит', async () => {
     await err(
-      runQueries(pool, 'src', [{ key: 's', mode: 'list', sql: 'select sleep_for(3)' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 's', mode: 'list', sql: 'select sleep_for(3)', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect((await ok())[0]!.rows).toEqual([{ x: 1 }]);
   }, 10_000);
 
   it('после TOO_MANY_ROWS следующий запрос проходит', async () => {
     await err(
-      runQueries(pool, 'src', [{ key: 'big', mode: 'list', sql: 'select n from big' }], {}, limits),
+      runQueries(
+        pool,
+        'src',
+        [{ key: 'big', mode: 'list', sql: 'select n from big', datasourceId: ANY_DS }],
+        {},
+        limits,
+      ),
     );
     expect((await ok())[0]!.rows).toEqual([{ x: 1 }]);
   }, 10_000);
@@ -376,7 +464,7 @@ describe('устойчивость', () => {
     const running = runQueries(
       pool,
       'src',
-      [{ key: 's', mode: 'list', sql: 'select sleep_for(5)' }],
+      [{ key: 's', mode: 'list', sql: 'select sleep_for(5)', datasourceId: ANY_DS }],
       {},
       { timeoutMs: 10_000, maxRows: 5 },
     );
@@ -427,7 +515,14 @@ describe('общий срок (deadline)', () => {
       await runQueries(
         p,
         'src',
-        [{ key: 'pid', mode: 'single', sql: 'select pg_backend_pid() as pid' }],
+        [
+          {
+            key: 'pid',
+            mode: 'single',
+            sql: 'select pg_backend_pid() as pid',
+            datasourceId: ANY_DS,
+          },
+        ],
         {},
         limits,
       )
@@ -464,6 +559,7 @@ describe('общий срок (deadline)', () => {
               key: 'slow',
               mode: 'list',
               sql: 'select g, sleep_for(case when g % 100 = 0 then 0.04 else 0 end) from generate_series(1, 5000) g',
+              datasourceId: ANY_DS,
             },
           ],
           {},
@@ -480,7 +576,7 @@ describe('общий срок (deadline)', () => {
       const [r] = await runQueries(
         p,
         'src',
-        [{ key: 'ok', mode: 'single', sql: 'select 1 as x' }],
+        [{ key: 'ok', mode: 'single', sql: 'select 1 as x', datasourceId: ANY_DS }],
         {},
         limits,
       );
@@ -508,6 +604,7 @@ describe('общий срок (deadline)', () => {
             key: 'esc',
             mode: 'single',
             sql: 'select no_timeout()',
+            datasourceId: ANY_DS,
           },
         ],
         {},

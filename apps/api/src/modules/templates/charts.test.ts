@@ -14,9 +14,11 @@ const chart = (over: Record<string, unknown> = {}) =>
   });
 /** Текст ключа CHARTS_KEY_TAKEN по-русски. */
 const CHARTS_KEY_TAKEN_RU = 'ключ charts занят графиками';
+// Проверки графиков не читают подключение: любой валидный uuid.
+const DS = '00000000-0000-0000-0000-000000000000';
 const Q = [
-  { key: 'orders', mode: 'list' as const, sql: 'select 1' },
-  { key: 'head', mode: 'single' as const, sql: 'select 1' },
+  { key: 'orders', mode: 'list' as const, sql: 'select 1', datasourceId: DS },
+  { key: 'head', mode: 'single' as const, sql: 'select 1', datasourceId: DS },
 ];
 
 describe('проверки графиков (§35.3)', () => {
@@ -32,20 +34,29 @@ describe('проверки графиков (§35.3)', () => {
       },
     ]);
     expect(
-      ruDetails(chartIssues([chart()], [...Q, { key: 'charts', mode: 'list', sql: 'select 1' }])),
+      ruDetails(
+        chartIssues(
+          [chart()],
+          [...Q, { key: 'charts', mode: 'list', sql: 'select 1', datasourceId: DS }],
+        ),
+      ),
     ).toEqual([{ path: '', message: CHARTS_KEY_TAKEN_RU }]);
-    expect(ruDetails(chartIssues([], [{ key: 'charts', mode: 'list', sql: 'select 1' }]))).toEqual(
-      [],
-    );
+    expect(
+      ruDetails(
+        chartIssues([], [{ key: 'charts', mode: 'list', sql: 'select 1', datasourceId: DS }]),
+      ),
+    ).toEqual([]);
   });
   it('queryIssuesForCharts: ключ charts, удалённый и «одна строка» запрос графика (R8)', () => {
-    expect(queryIssuesForCharts([{ key: 'charts', mode: 'list', sql: 'x' }], [])).toEqual([]);
+    expect(
+      queryIssuesForCharts([{ key: 'charts', mode: 'list', sql: 'x', datasourceId: DS }], []),
+    ).toEqual([]);
     expect(
       ruDetails(
         queryIssuesForCharts(
           [
-            { key: 'charts', mode: 'list', sql: 'x' },
-            { key: 'orders', mode: 'single', sql: 'x' },
+            { key: 'charts', mode: 'list', sql: 'x', datasourceId: DS },
+            { key: 'orders', mode: 'single', sql: 'x', datasourceId: DS },
           ],
           [chart(), chart({ key: 'b', query: 'gone' })],
         ),

@@ -44,8 +44,8 @@ describe('POST /api/templates/export', () => {
   it('один шаблон: имя <имя>.crt.zip, все поля §33.1, sha256 файла из хранилища', async () => {
     const id = await createTemplate(t, admin, dsId, {
       queries: [
-        { key: 'b', sql: 'select 2', mode: 'single' },
-        { key: 'a', sql: 'select 1', mode: 'list' },
+        { key: 'b', sql: 'select 2', mode: 'single', datasourceId: dsId },
+        { key: 'a', sql: 'select 1', mode: 'list', datasourceId: dsId },
       ],
       params: [
         {

@@ -90,8 +90,18 @@ describe('только чтение: отказ до соединения (§47.
       pool,
       'src',
       [
-        { key: 'ok', mode: 'list', sql: 'select 1' },
-        { key: 'w', mode: 'list', sql: 'drop table t' },
+        {
+          key: 'ok',
+          mode: 'list',
+          sql: 'select 1',
+          datasourceId: '00000000-0000-0000-0000-000000000000',
+        },
+        {
+          key: 'w',
+          mode: 'list',
+          sql: 'drop table t',
+          datasourceId: '00000000-0000-0000-0000-000000000000',
+        },
       ],
       {},
       limits,

@@ -6,7 +6,13 @@ import {
 } from '@carbone-reports/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { App } from '../../app';
-import { datasources, templates, type DatasourceRow } from '../../db/schema';
+import {
+  datasources,
+  templates,
+  templateParams,
+  templateQueries,
+  type DatasourceRow,
+} from '../../db/schema';
 import type { AppDeps } from '../../deps';
 import { encryptSecret } from '../../lib/crypto';
 import { badRequest, conflict, notFound } from '../../lib/errors';
@@ -84,6 +90,19 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
         .where(eq(templates.datasourceId, req.params.id))
         .limit(1);
       if (used.length > 0) throw conflict('datasource.inUse');
+      const usedByQuery = await deps.db
+        .select({ id: templateQueries.id })
+        .from(templateQueries)
+        .where(eq(templateQueries.datasourceId, req.params.id))
+        .limit(1);
+      if (usedByQuery.length > 0) throw conflict('datasource.inUse');
+      // eq не совпадает с NULL: здесь только SQL-параметры с подключением.
+      const usedByParam = await deps.db
+        .select({ id: templateParams.id })
+        .from(templateParams)
+        .where(eq(templateParams.datasourceId, req.params.id))
+        .limit(1);
+      if (usedByParam.length > 0) throw conflict('datasource.inUse');
       const [row] = await deps.db
         .delete(datasources)
         .where(eq(datasources.id, req.params.id))

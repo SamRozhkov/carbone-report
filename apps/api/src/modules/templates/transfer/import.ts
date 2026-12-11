@@ -511,7 +511,10 @@ export async function applyImport(
             .values(groupIds.map((groupId) => ({ templateId: id, groupId })));
         }
         if (t.queries.length) {
-          await tx.insert(templateQueries).values(t.queries.map((q) => ({ ...q, templateId: id })));
+          await tx.insert(templateQueries).values(
+            // Архивы v1 без подключения у запросов: запросы выполнялись в подключении шаблона.
+            t.queries.map((q) => ({ ...q, templateId: id, datasourceId: r.datasourceId! })),
+          );
         }
         if (t.params.length) {
           await tx.insert(templateParams).values(

@@ -113,7 +113,14 @@ beforeAll(async () => {
   dsId = ds.json().id;
   tplId = await createTemplate(t, admin, dsId, {
     public: true,
-    queries: [{ key: 'orders', mode: 'list', sql: 'select id, total from orders order by id' }],
+    queries: [
+      {
+        key: 'orders',
+        mode: 'list',
+        sql: 'select id, total from orders order by id',
+        datasourceId: dsId,
+      },
+    ],
   });
   const x = await t.app.inject({
     method: 'POST',

@@ -58,14 +58,15 @@ async function createTpl(
     method: 'PUT',
     url: `/api/templates/${id}/queries`,
     headers: { cookie: admin },
-    payload: queries,
+    // По умолчанию запрос выполняется в подключении шаблона.
+    payload: queries.map((x) => ({ datasourceId: dsId, ...x })),
   });
   expect(q.statusCode).toBe(200);
   const p = await t.app.inject({
     method: 'PUT',
     url: `/api/templates/${id}/params`,
     headers: { cookie: admin },
-    payload: params,
+    payload: params.map((x) => (x.type === 'query' ? { datasourceId: dsId, ...x } : x)),
   });
   expect(p.statusCode, p.body).toBe(200);
   return id;

@@ -38,9 +38,8 @@ async function collect(
     if (full.queries.length === 0)
       return { data: injectCharts(buildReportData([], params), full.charts), params };
     deadline?.check();
-    const { pool, name } = await deps.sources.get(full.row.datasourceId);
     deadline?.check();
-    const results = await runQueries(pool, name, full.queries, params, {
+    const results = await runQueries(deps.sources, full.queries, params, {
       timeoutMs: deadline ? deadline.cap(deps.config.queryTimeoutMs) : deps.config.queryTimeoutMs,
       maxRows: deps.config.queryMaxRows,
       deadline,

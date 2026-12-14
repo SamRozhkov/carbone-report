@@ -25,7 +25,7 @@ function fakeSource(rowsFor: (sql: string, values: unknown[]) => Row[], name = '
   const rollbacks: string[] = [];
   const release = vi.fn();
   const client = {
-    query(sql: unknown, values?: unknown[]): unknown {
+    query(sql: unknown, _values?: unknown[]): unknown {
       if (sql instanceof Cursor) {
         const c = sql as unknown as { text: string; values?: unknown[] };
         queries.push(c.text);

@@ -107,7 +107,11 @@ export const TemplateParam = TemplateParamFields.superRefine(refineTemplateParam
 export type TemplateParam = z.infer<typeof TemplateParam>;
 
 /** Параметр в карточке шаблона: + имена параметров, на которые ссылается его SQL (у пользователя sql = null). */
-export const TemplateParamDto = TemplateParamFields.extend({ dependsOn: z.array(z.string()) });
+export const TemplateParamDto = TemplateParamFields.extend({
+  dependsOn: z.array(z.string()),
+  /** Подключение вариантов SQL-списка; у пользователей скрыто (null), как sql. */
+  datasourceId: z.uuid().nullable().optional(),
+});
 export type TemplateParamDto = z.infer<typeof TemplateParamDto>;
 
 export const QueryMode = z.enum(['list', 'single']);

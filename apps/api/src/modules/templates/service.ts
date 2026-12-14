@@ -211,7 +211,12 @@ export const toSummary = (
 });
 
 function toParamDto(p: TemplateParam, withSql: boolean): TemplateParamDto {
-  return { ...p, sql: withSql ? p.sql : null, dependsOn: paramRefs(p) };
+  return {
+    ...p,
+    sql: withSql ? p.sql : null,
+    datasourceId: withSql ? (p.datasourceId ?? null) : null,
+    dependsOn: paramRefs(p),
+  };
 }
 
 /** Карточка для пользователя: SQL параметров скрыт, зависимости (dependsOn) — нет. */

@@ -231,7 +231,7 @@ async function runExport(
   const dsIds = new Set<string>();
   for (const { row } of byId.values()) dsIds.add(row.datasourceId);
   for (const q of qs) dsIds.add(q.datasourceId);
-  for (const p of ps) if (p.datasourceId !== null) dsIds.add(p.datasourceId);
+  for (const p of ps) if (p.type === 'query' && p.datasourceId !== null) dsIds.add(p.datasourceId);
   const dsRows =
     dsIds.size > 0
       ? await db.select().from(datasources).where(inArray(datasources.id, [...dsIds]))
@@ -277,7 +277,7 @@ async function runExport(
     const itemDsIds = [
       ...qs.filter((q) => q.templateId === id).map((q) => q.datasourceId),
       ...ps
-        .filter((p) => p.templateId === id && p.datasourceId !== null)
+        .filter((p) => p.templateId === id && p.type === 'query' && p.datasourceId !== null)
         .map((p) => p.datasourceId!),
     ];
     // Прочие задействованные подключения — в порядке первого появления, без повторов.
@@ -346,7 +346,7 @@ async function runExport(
             multiple: p.multiple,
             sortOrder: p.sortOrder,
             datasource:
-              p.datasourceId !== null && p.datasourceId !== row.datasourceId
+              p.type === 'query' && p.datasourceId !== null && p.datasourceId !== row.datasourceId
                 ? dsById.get(p.datasourceId)!.name
                 : null,
           })),

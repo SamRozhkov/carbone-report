@@ -359,6 +359,20 @@ describe('манифест v2: подключения запросов и пар
     ]);
   });
 
+  it('параметр не-query типа не переносит подключение: datasource null, без extraDatasources', async () => {
+    const m = await exportManifest(
+      {
+        templates: [templateRow()],
+        datasources: [dsRow(DS_A, 'A'), dsRow(DS_B, 'B')],
+        params: [paramRow({ type: 'string', sql: null, datasourceId: DS_B })],
+      },
+      true,
+    );
+    const t = m.templates[0]!;
+    expect(t.params[0]!.datasource).toBeNull();
+    expect(t.extraDatasources).toBeUndefined();
+  });
+
   it('архив редактора: extraDatasources без настроек подключения (только name)', async () => {
     const m = await exportManifest(
       {

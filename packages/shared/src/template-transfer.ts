@@ -156,7 +156,7 @@ export const TransferTemplate = z
     groups: z.array(z.string().trim().min(1).max(100)).max(1000),
     datasource: TransferDatasource,
     /** Прочие задействованные подключения (кроме подключения шаблона), в порядке первого появления. */
-    extraDatasources: z.array(TransferExtraDatasource).max(100).optional(),
+    extraDatasources: z.array(TransferExtraDatasource).optional(),
     queries: z.array(TransferQuery).max(1000),
     params: z.array(TransferParam).max(1000),
     charts: z.array(TransferChart).max(MAX_TEMPLATE_CHARTS).optional(),

@@ -4,13 +4,14 @@ import { TransferManifest, type TransferTemplate } from '@carbone-reports/shared
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFastify, type App, type AppDeps } from '../../../app';
-import { users } from '../../../db/schema';
+import { datasources, templates, templateParams, templateQueries, users } from '../../../db/schema';
 import { registerErrorHandler } from '../../../lib/errors';
 import { makeGuards } from '../../auth/guards';
 import { sessionCookieName, signSession } from '../../auth/session';
 import { registerTemplateRoutes } from '../routes';
 import {
   buildArchive,
+  buildExport,
   exportFileName,
   localDate,
   MAX_CONCURRENT_EXPORTS,
@@ -34,7 +35,7 @@ const meta = (name: string): ArchiveItem['meta'] => ({
     username: 'ro',
     sslMode: 'verify',
   },
-  queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+  queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],
   params: [],
   charts: [],
 });
@@ -181,6 +182,195 @@ describe('buildArchive', () => {
       ['database', 'host', 'name', 'port', 'sslMode', 'username'].sort(),
     );
     expect(text).not.toMatch(/password|sslCa|passwordEnc|updatedAt|updatedBy|"id"/i);
+  });
+});
+
+// ---- buildExport: манифест v2 — подключения запросов и SQL-параметров ----
+
+const DS_A = '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90';
+const DS_B = '4a3c9d2b-8e1f-4a6b-b5c4-d3e2f1a0b9c8';
+const TPL = '9b7e5a2c-4d6f-4e8a-9c0b-1a2b3c4d5e6f';
+
+const templateRow = (over: Record<string, unknown> = {}) => ({
+  id: TPL,
+  name: 'T',
+  description: 'd',
+  datasourceId: DS_A,
+  fileExt: 'docx',
+  filePath: 'templates/t/v1.docx',
+  version: 1,
+  docKey: 'd',
+  defaultOutput: 'pdf',
+  lastSaveError: null,
+  lastSaveErrorAt: null,
+  updatedAt: new Date('2026-10-10T09:00:00.000Z'),
+  updatedBy: null,
+  categoryId: null,
+  public: true,
+  pdfOptions: {},
+  pdfPasswordEnc: null,
+  ownerId: null,
+  reportLocale: 'ru',
+  ...over,
+});
+
+const dsRow = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  host: `${name}.db`,
+  port: 5432,
+  database: `${name}db`,
+  username: 'ro',
+  passwordEnc: 'enc',
+  sslMode: 'require',
+  sslCa: null,
+  createdAt: new Date('2026-10-10T09:00:00.000Z'),
+  ...over,
+});
+
+const queryRow = (over: Record<string, unknown> = {}) => ({
+  id: 'q1',
+  templateId: TPL,
+  key: 'rows',
+  sql: 'select 1',
+  mode: 'list',
+  datasourceId: DS_B,
+  sortOrder: 0,
+  ...over,
+});
+
+const paramRow = (over: Record<string, unknown> = {}) => ({
+  id: 'p1',
+  templateId: TPL,
+  name: 'p',
+  label: 'П',
+  type: 'query',
+  required: true,
+  defaultValue: null,
+  options: null,
+  sql: 'select 1',
+  datasourceId: DS_B,
+  multiple: false,
+  sortOrder: 0,
+  ...over,
+});
+
+/** Заглушка БД для runExport: таблица → готовые строки; join/where/orderBy не эмулируются. */
+function exportDb(data: {
+  templates: ReturnType<typeof templateRow>[];
+  datasources: ReturnType<typeof dsRow>[];
+  queries?: ReturnType<typeof queryRow>[];
+  params?: ReturnType<typeof paramRow>[];
+}) {
+  const chain = (rows: unknown[]) => {
+    const c: Record<string, unknown> = {};
+    for (const m of ['innerJoin', 'leftJoin', 'where', 'orderBy']) c[m] = () => c;
+    c.then = (res: (v: unknown) => unknown) => Promise.resolve(rows).then(res);
+    return c;
+  };
+  return {
+    select: () => ({
+      from: (t: unknown) =>
+        chain(
+          t === templates
+            ? data.templates.map((row) => ({ row, category: null }))
+            : t === templateQueries
+              ? (data.queries ?? [])
+              : t === templateParams
+                ? (data.params ?? [])
+                : t === datasources
+                  ? data.datasources
+                  : [],
+        ),
+    }),
+  };
+}
+
+async function exportManifest(
+  data: Parameters<typeof exportDb>[0],
+  withConnection: boolean,
+): Promise<TransferManifest> {
+  const deps = {
+    db: exportDb(data),
+    storage: { read: async () => Buffer.from('PK') },
+    config: { appVersion: 'dev', tz: 'UTC' },
+  } as unknown as AppDeps;
+  const { buffer } = await buildExport(deps, [TPL], {
+    withConnection,
+    now: new Date('2026-10-10T09:00:00.000Z'),
+  });
+  const zip = await JSZip.loadAsync(buffer);
+  return TransferManifest.parse(JSON.parse(await zip.file('manifest.json')!.async('string')));
+}
+
+describe('манифест v2: подключения запросов и параметров', () => {
+  it('имя подключения у запроса с нешаблонным источником', async () => {
+    const m = await exportManifest(
+      {
+        templates: [templateRow()],
+        datasources: [dsRow(DS_A, 'A'), dsRow(DS_B, 'B')],
+        queries: [queryRow()],
+      },
+      true,
+    );
+    expect(m.formatVersion).toBe(2);
+    const t = m.templates[0]!;
+    expect(t.queries[0]!.datasource).toBe('B');
+    // Администратору — с настройками подключения.
+    expect(t.extraDatasources).toEqual([
+      {
+        name: 'B',
+        host: 'B.db',
+        port: 5432,
+        database: 'Bdb',
+        username: 'ro',
+        sslMode: 'require',
+      },
+    ]);
+  });
+
+  it('запрос на подключении шаблона → datasource null и без extraDatasources', async () => {
+    const m = await exportManifest(
+      {
+        templates: [templateRow()],
+        datasources: [dsRow(DS_A, 'A'), dsRow(DS_B, 'B')],
+        queries: [queryRow({ datasourceId: DS_A })],
+      },
+      true,
+    );
+    const t = m.templates[0]!;
+    expect(t.queries[0]!.datasource).toBeNull();
+    expect(t.extraDatasources).toBeUndefined();
+  });
+
+  it('SQL-параметр на другом подключении переносит имя', async () => {
+    const m = await exportManifest(
+      {
+        templates: [templateRow()],
+        datasources: [dsRow(DS_A, 'A'), dsRow(DS_B, 'B')],
+        params: [paramRow()],
+      },
+      true,
+    );
+    const t = m.templates[0]!;
+    expect(t.params[0]!.datasource).toBe('B');
+    expect(t.extraDatasources).toEqual([
+      { name: 'B', host: 'B.db', port: 5432, database: 'Bdb', username: 'ro', sslMode: 'require' },
+    ]);
+  });
+
+  it('архив редактора: extraDatasources без настроек подключения (только name)', async () => {
+    const m = await exportManifest(
+      {
+        templates: [templateRow()],
+        datasources: [dsRow(DS_A, 'A'), dsRow(DS_B, 'B')],
+        queries: [queryRow()],
+      },
+      false,
+    );
+    const t = m.templates[0]!;
+    expect(t.extraDatasources).toEqual([{ name: 'B' }]);
+    expect(Object.keys(t.extraDatasources![0]!)).toEqual(['name']);
   });
 });
 

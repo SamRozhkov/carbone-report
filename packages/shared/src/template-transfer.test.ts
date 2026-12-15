@@ -35,7 +35,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
       username: 'ro',
       sslMode: 'disable',
     },
-    queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+    queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],
     params: [
       {
         name: 'from',
@@ -47,6 +47,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
         sql: null,
         multiple: false,
         sortOrder: 0,
+        datasource: null,
       },
     ],
     file: transferFilePath(0, 'docx'),
@@ -57,7 +58,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
 
 const manifest = (templates: TransferTemplate[] = [tpl()]) => ({
   format: 'carbone-reports/templates',
-  formatVersion: 1,
+  formatVersion: 2,
   appVersion: '2.3.0',
   exportedAt: '2026-10-10T09:00:00.000Z',
   templates,
@@ -70,7 +71,8 @@ describe('TransferManifest', () => {
 
   it('не принимает чужой формат и версию', () => {
     expect(TransferManifest.safeParse({ ...manifest(), format: 'x' }).success).toBe(false);
-    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 2 }).success).toBe(false);
+    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 1 }).success).toBe(false);
+    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 3 }).success).toBe(false);
   });
 
   it('лишние поля отвергаются (в манифесте, шаблоне, источнике)', () => {
@@ -121,7 +123,7 @@ describe('TransferManifest', () => {
 
   it('запросы и параметры проверяются схемами ручного ввода', () => {
     const badKey = tpl({
-      queries: [{ key: 'params', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+      queries: [{ key: 'params', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],
     });
     expect(TransferManifest.safeParse(manifest([badKey])).success).toBe(false);
     const badParam = tpl({
@@ -201,7 +203,7 @@ describe('TransferTemplate: графики (§35.6)', () => {
   });
   const manifest = (t: Partial<TransferTemplate>) => ({
     format: 'carbone-reports/templates',
-    formatVersion: 1,
+    formatVersion: 2,
     appVersion: '2.6.0',
     exportedAt: '2026-10-14T09:00:00.000Z',
     templates: [{ ...tpl(), ...t }],
@@ -242,15 +244,15 @@ describe('TransferTemplate: графики (§35.6)', () => {
     ).toContain('нет запроса "nope" в шаблоне архива');
     expect(
       messages({
-        queries: [{ key: 'rows', sql: 'select 1', mode: 'single', sortOrder: 0 }],
+        queries: [{ key: 'rows', sql: 'select 1', mode: 'single', sortOrder: 0, datasource: null }],
         charts: [chart()],
       }),
     ).toContain('запрос "rows" должен возвращать список строк');
     expect(
       messages({
         queries: [
-          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 },
-          { key: 'charts', sql: 'select 1', mode: 'list', sortOrder: 1 },
+          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null },
+          { key: 'charts', sql: 'select 1', mode: 'list', sortOrder: 1, datasource: null },
         ],
         charts: [chart()],
       }),

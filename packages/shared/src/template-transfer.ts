@@ -23,7 +23,7 @@ import { zodReportLocale } from './i18n';
 // ---- Перенос шаблонов между средами (§33) ----
 
 export const TRANSFER_FORMAT = 'carbone-reports/templates';
-export const TRANSFER_FORMAT_VERSION = 1;
+export const TRANSFER_FORMAT_VERSION = 2;
 export const TRANSFER_MANIFEST_FILE = 'manifest.json';
 export const TRANSFER_FILE_EXT = '.crt.zip';
 
@@ -65,21 +65,52 @@ export const TransferDatasource = z.strictObject({
 });
 export type TransferDatasource = z.infer<typeof TransferDatasource>;
 
+/**
+ * Подключение шаблона сверх подключения по умолчания: запросы и параметры ссылаются по имени.
+ * Настройки подключения — только в архиве администратора; у редактора — одно имя (§43.2).
+ */
+export const TransferExtraDatasource = z.strictObject({
+  name: z.string().min(1).max(200),
+  host: z.string().min(1).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  database: z.string().min(1).optional(),
+  username: z.string().optional(),
+  sslMode: SslMode.optional(),
+});
+export type TransferExtraDatasource = z.infer<typeof TransferExtraDatasource>;
+
 const SortOrder = z.number().int().min(0);
 
-/** Запрос шаблона: поля TemplateQuery (ключ, SQL, режим) + порядок. */
+/** Запрос шаблона: поля TemplateQuery (ключ, SQL, режим) + порядок и подключение. */
 export const TransferQuery = z.strictObject({
   key: TemplateQuery.shape.key,
   sql: TemplateQuery.shape.sql,
   mode: QueryMode,
   sortOrder: SortOrder,
+  /** Имя подключения запроса; null — подключение шаблона. */
+  datasource: z.string().min(1).max(200).nullable(),
 });
 export type TransferQuery = z.infer<typeof TransferQuery>;
 
-/** Параметр шаблона: все поля `template_params` без id/templateId — схема TemplateParam + порядок. */
-export const TransferParam = TemplateParamFields.extend({ sortOrder: SortOrder })
+/**
+ * Параметр шаблона: все поля `template_params` без id/templateId — схема TemplateParam + порядок.
+ * Подключение в манифесте — имя (`datasource`), не id; refineTemplateParam проверяет id,
+ * поэтому для type='query' подставляем заглушку: «подключение задано» сверяется по datasource.
+ */
+const MANIFEST_DS_PLACEHOLDER = '00000000-0000-4000-8000-000000000000';
+export const TransferParam = TemplateParamFields.omit({ datasourceId: true })
+  .extend({
+    sortOrder: SortOrder,
+    /** Имя подключения вариантов SQL-списка; null — подключение шаблона. */
+    datasource: z.string().min(1).max(200).nullable(),
+  })
   .strict()
-  .superRefine(refineTemplateParam);
+  .superRefine((p, ctx) =>
+    refineTemplateParam(
+      { ...p, datasourceId: p.type === 'query' ? MANIFEST_DS_PLACEHOLDER : undefined },
+      ctx,
+    ),
+  );
 export type TransferParam = z.infer<typeof TransferParam>;
 
 /** График шаблона (§35.6): ключ, порядок и настройки конструктора без ключа. */
@@ -124,6 +155,8 @@ export const TransferTemplate = z
     /** Имена групп доступа. */
     groups: z.array(z.string().trim().min(1).max(100)).max(1000),
     datasource: TransferDatasource,
+    /** Прочие задействованные подключения (кроме подключения шаблона), в порядке первого появления. */
+    extraDatasources: z.array(TransferExtraDatasource).max(100).optional(),
     queries: z.array(TransferQuery).max(1000),
     params: z.array(TransferParam).max(1000),
     charts: z.array(TransferChart).max(MAX_TEMPLATE_CHARTS).optional(),

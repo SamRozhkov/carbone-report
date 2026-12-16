@@ -55,7 +55,7 @@ const archive = (...names: string[]) =>
 function manifestFor(data: Buffer[], over: Partial<TransferManifest> = {}): TransferManifest {
   return {
     format: 'carbone-reports/templates',
-    formatVersion: 1,
+    formatVersion: 2,
     appVersion: '2.3.0',
     exportedAt: now.toISOString(),
     templates: data.map((d, i) => {
@@ -336,8 +336,10 @@ describe('readTransferArchive', () => {
         rawZip([{ name: 'manifest.json', data: Buffer.from(JSON.stringify(m)) }, f]),
       );
     const m = manifestFor([DOC]);
-    expect(await invalid(withManifest({ ...m, formatVersion: 2 }))).toMatch(
-      /версия формата архива 2/,
+    // Прежний формат v1 (без имён подключений у запросов и параметров) принимается и нормализуется.
+    expect((await withManifest({ ...m, formatVersion: 1 })).manifest.formatVersion).toBe(2);
+    expect(await invalid(withManifest({ ...m, formatVersion: 3 }))).toMatch(
+      /версия формата архива 3/,
     );
     expect(await invalid(withManifest({ ...m, format: 'zip' }))).toBe(
       'это не архив шаблонов carbone-reports',
@@ -352,7 +354,7 @@ describe('readTransferArchive', () => {
     expect(await invalid(withManifest(bad))).toMatch(/^manifest.json: шаблон 1 \(fileExt\)/);
     const badKey = structuredClone(m);
     badKey.templates[0]!.queries = [
-      { key: 'не ключ', sql: 'select 1', mode: 'list', sortOrder: 0 },
+      { key: 'не ключ', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null },
     ];
     expect(await invalid(withManifest(badKey))).toMatch(/латиница/);
     const badPath = structuredClone(m);
@@ -582,7 +584,7 @@ describe('planImport', () => {
     expect(plan[0]).toMatchObject({
       index: 0,
       name: 'T1',
-      datasourceMatch: 'ds1',
+      datasources: [{ name: 'src', match: 'ds1', connection: m.templates[0]!.datasource }],
       category: 'Финансы',
       categoryExists: false,
       categorySkipped: false,
@@ -591,7 +593,6 @@ describe('planImport', () => {
     });
     expect(plan[0]!.existing.map((e) => e.id)).toEqual(['e1', 'e0']); // все кандидаты, новые первыми
     expect(plan[1]).toMatchObject({ existing: [], categoryExists: true, missingGroups: [] });
-    expect(plan[0]!.datasource).toEqual(m.templates[0]!.datasource);
   });
 
   it('несколько источников с тем же именем — нужен выбор; категория без учёта регистра', () => {
@@ -603,7 +604,10 @@ describe('planImport', () => {
       }),
       ADMIN,
     );
-    expect(plan[0]).toMatchObject({ datasourceMatch: null, categoryExists: true });
+    expect(plan[0]).toMatchObject({
+      datasources: [{ name: 'src', match: null }],
+      categoryExists: true,
+    });
   });
 
   it('категорию, которой нет, пропускает только не-админ (§43.3)', () => {
@@ -627,7 +631,14 @@ describe('copyName', () => {
 describe('resolveDecisions', () => {
   const DS = '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90';
   const item = (index: number, name: string, over: Partial<ImportPreviewItem> = {}) =>
-    ({ index, name, existing: [], errors: [], ...over }) as ImportPreviewItem;
+    ({
+      index,
+      name,
+      existing: [],
+      errors: [],
+      datasources: [{ name: 'src', match: DS }],
+      ...over,
+    }) as ImportPreviewItem;
   const AT = '2026-10-10T10:00:00.123456Z';
   const ex = (...ids: string[]) => ({
     existing: ids.map((id) => ({ id, name: 'Есть', updatedAt: AT, lockedBy: null })),
@@ -645,7 +656,7 @@ describe('resolveDecisions', () => {
   ) => ({
     index,
     action,
-    datasourceId,
+    ...(datasourceId ? { datasourceMap: { src: datasourceId } } : {}),
     targetId,
     targetUpdatedAt,
   });

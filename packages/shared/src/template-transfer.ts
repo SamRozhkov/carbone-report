@@ -152,6 +152,21 @@ const uniqueBy = <T>(items: T[], pick: (t: T) => string): string | null => {
   return null;
 };
 
+/** Поля шаблона, которые использует проверка манифеста; строгая и loose-схемы ей совместимы. */
+interface TemplateChecks {
+  name: string;
+  fileExt: TemplateExt;
+  defaultOutput: OutputFormat;
+  file: string;
+  groups: string[];
+  queries: { key: string; mode: 'list' | 'single' }[];
+  params: { name: string }[];
+  charts?: { key: string; config: { query: string } }[];
+  pdfOptions?: z.infer<typeof PdfOptions>;
+  pdfPasswordSet?: boolean;
+  attachments?: { name: string; file: string; pdfa: boolean }[];
+}
+
 /** Путь файла закреплён только в TransferManifest: разбирать архив нужно им, не одним TransferTemplate. */
 const transferTemplate = <QuerySchema extends z.ZodTypeAny, ParamSchema extends z.ZodTypeAny>(
   querySchema: QuerySchema,
@@ -184,7 +199,9 @@ const transferTemplate = <QuerySchema extends z.ZodTypeAny, ParamSchema extends 
     /** sha256 файла шаблона, hex в нижнем регистре. */
     sha256: z.string().regex(/^[0-9a-f]{64}$/, 'v:transfer.sha256'),
   })
-  .superRefine((t, ctx) => {
+  .superRefine((raw, ctx) => {
+    // Дженерики zod отдают output как unknown; строгая и loose-схемы обе совместимы с TemplateChecks.
+    const t = raw as unknown as TemplateChecks;
     const issue = (
       path: (string | number)[],
       message: string,
@@ -245,7 +262,9 @@ const transferManifest = <VersionSchema extends z.ZodTypeAny, TemplateSchema ext
     exportedAt: z.iso.datetime(),
     templates: z.array(templateSchema).min(1).max(MAX_TRANSFER_TEMPLATES),
   })
-  .superRefine((m, ctx) => {
+  .superRefine((raw, ctx) => {
+    // См. transferTemplate: дженерики отдают unknown, обе схемы совместимы с TemplateChecks.
+    const m = raw as unknown as { templates: TemplateChecks[] };
     const dupName = m.templates.findIndex(
       (t, i) => m.templates.findIndex((o) => o.name.toLowerCase() === t.name.toLowerCase()) !== i,
     );

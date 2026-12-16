@@ -91,6 +91,9 @@ export const TransferQuery = z.strictObject({
   datasource: z.string().min(1).max(200).nullable(),
 });
 export type TransferQuery = z.infer<typeof TransferQuery>;
+const TransferQueryLoose = TransferQuery.extend({
+  datasource: TransferQuery.shape.datasource.optional(),
+});
 
 /**
  * Параметр шаблона: все поля `template_params` без id/templateId — схема TemplateParam + порядок.
@@ -98,20 +101,27 @@ export type TransferQuery = z.infer<typeof TransferQuery>;
  * поэтому для type='query' подставляем заглушку: «подключение задано» сверяется по datasource.
  */
 const MANIFEST_DS_PLACEHOLDER = '00000000-0000-4000-8000-000000000000';
-export const TransferParam = TemplateParamFields.omit({ datasourceId: true })
+const TransferParamBase = TemplateParamFields.omit({ datasourceId: true })
   .extend({
     sortOrder: SortOrder,
     /** Имя подключения вариантов SQL-списка; null — подключение шаблона. */
     datasource: z.string().min(1).max(200).nullable(),
   })
-  .strict()
-  .superRefine((p, ctx) =>
-    refineTemplateParam(
-      { ...p, datasourceId: p.type === 'query' ? MANIFEST_DS_PLACEHOLDER : undefined },
-      ctx,
-    ),
+  .strict();
+type TransferParamBase = z.infer<typeof TransferParamBase>;
+const checkTransferParam = (
+  p: Omit<TransferParamBase, 'datasource'> & { datasource?: string | null },
+  ctx: z.RefinementCtx,
+) =>
+  refineTemplateParam(
+    { ...p, datasourceId: p.type === 'query' ? MANIFEST_DS_PLACEHOLDER : undefined },
+    ctx,
   );
+export const TransferParam = TransferParamBase.superRefine(checkTransferParam);
 export type TransferParam = z.infer<typeof TransferParam>;
+const TransferParamLoose = TransferParamBase.extend({
+  datasource: TransferParamBase.shape.datasource.optional(),
+}).superRefine(checkTransferParam);
 
 /** График шаблона (§35.6): ключ, порядок и настройки конструктора без ключа. */
 export const TransferChart = z.strictObject({
@@ -143,8 +153,11 @@ const uniqueBy = <T>(items: T[], pick: (t: T) => string): string | null => {
 };
 
 /** Путь файла закреплён только в TransferManifest: разбирать архив нужно им, не одним TransferTemplate. */
-export const TransferTemplate = z
-  .strictObject({
+const transferTemplate = <QuerySchema extends z.ZodTypeAny, ParamSchema extends z.ZodTypeAny>(
+  querySchema: QuerySchema,
+  paramSchema: ParamSchema,
+) =>
+  z.strictObject({
     name: z.string().trim().min(1, 'v:nameRequired').max(255),
     description: z.string(),
     fileExt: TemplateExt,
@@ -157,8 +170,8 @@ export const TransferTemplate = z
     datasource: TransferDatasource,
     /** Прочие задействованные подключения (кроме подключения шаблона), в порядке первого появления. */
     extraDatasources: z.array(TransferExtraDatasource).optional(),
-    queries: z.array(TransferQuery).max(1000),
-    params: z.array(TransferParam).max(1000),
+    queries: z.array(querySchema).max(1000),
+    params: z.array(paramSchema).max(1000),
     charts: z.array(TransferChart).max(MAX_TEMPLATE_CHARTS).optional(),
     pdfOptions: PdfOptions.optional(),
     /** В исходной среде был пароль PDF (§37.4); сам пароль не переносится. Без пароля ключа нет. */
@@ -216,16 +229,21 @@ export const TransferTemplate = z
     if (t.pdfOptions?.signature && hasPdfProtection(t.pdfOptions, t.pdfPasswordSet ?? false))
       issue(['pdfOptions', 'signature'], PDF_SIGNATURE_PROTECTION_MESSAGE);
   });
+export const TransferTemplate = transferTemplate(TransferQuery, TransferParam);
 export type TransferTemplate = z.infer<typeof TransferTemplate>;
+const TransferTemplateLoose = transferTemplate(TransferQueryLoose, TransferParamLoose);
 
-export const TransferManifest = z
-  .strictObject({
+const transferManifest = <VersionSchema extends z.ZodTypeAny, TemplateSchema extends z.ZodTypeAny>(
+  versionSchema: VersionSchema,
+  templateSchema: TemplateSchema,
+) =>
+  z.strictObject({
     format: z.literal(TRANSFER_FORMAT),
-    formatVersion: z.literal(TRANSFER_FORMAT_VERSION),
+    formatVersion: versionSchema,
     appVersion: z.string(),
     /** ISO-8601, UTC. */
     exportedAt: z.iso.datetime(),
-    templates: z.array(TransferTemplate).min(1).max(MAX_TRANSFER_TEMPLATES),
+    templates: z.array(templateSchema).min(1).max(MAX_TRANSFER_TEMPLATES),
   })
   .superRefine((m, ctx) => {
     const dupName = m.templates.findIndex(
@@ -257,7 +275,31 @@ export const TransferManifest = z
       });
     });
   });
+export const TransferManifest = transferManifest(
+  z.literal(TRANSFER_FORMAT_VERSION),
+  TransferTemplate,
+);
 export type TransferManifest = z.infer<typeof TransferManifest>;
+
+/** Манифест текущего или предыдущего формата; поля подключений v2 при разборе необязательны. */
+export const TransferManifestLoose = transferManifest(
+  z.union([z.literal(1), z.literal(2)]),
+  TransferTemplateLoose,
+);
+export type TransferManifestLoose = z.infer<typeof TransferManifestLoose>;
+
+/** Приводит архив v1 к текущей модели: отсутствующее имя означает подключение шаблона. */
+export function normalizeTransferManifest(loose: TransferManifestLoose): TransferManifest {
+  return {
+    ...loose,
+    formatVersion: TRANSFER_FORMAT_VERSION,
+    templates: loose.templates.map((t) => ({
+      ...t,
+      queries: t.queries.map((q) => ({ ...q, datasource: q.datasource ?? null })),
+      params: t.params.map((p) => ({ ...p, datasource: p.datasource ?? null })),
+    })),
+  };
+}
 
 // ---- Загрузка архива (§33.2) ----
 
@@ -265,17 +307,20 @@ export const ImportAction = z.enum(['create', 'update', 'copy', 'skip']);
 export type ImportAction = z.infer<typeof ImportAction>;
 
 /**
- * Решение по шаблону архива; `datasourceId` обязателен для всех действий, кроме `skip`;
+ * Решение по шаблону архива; `datasourceMap` содержит локальный id для каждого имени подключения
+ * из предпросмотра и обязательна для всех действий, кроме `skip`;
  * `targetId` — обновляемый шаблон из `existing` предпросмотра: обязателен для `update`, иначе запрещён.
  */
 export const ImportDecision = z
   .strictObject({
     index: z.number().int().min(0),
     action: ImportAction,
-    datasourceId: z
-      .uuid('v:invalidDatasourceId')
-      .transform((id) => id.toLowerCase())
-      .nullish(),
+    datasourceMap: z
+      .record(
+        z.string().min(1).max(200),
+        z.uuid('v:invalidDatasourceId').transform((id) => id.toLowerCase()),
+      )
+      .optional(),
     targetId: z
       .uuid('v:invalidTemplateId')
       .transform((id) => id.toLowerCase())
@@ -326,10 +371,13 @@ export interface ImportPreviewItem {
    * пусто — совпадения нет. Для `update` один из них передаётся в `targetId`.
    */
   existing: ImportExisting[];
-  /** Источник из архива — для сведения (без пароля и CA). */
-  datasource: TransferDatasource;
-  /** Источник этой среды с тем же именем; `null` — нет или их несколько (нужен выбор). */
-  datasourceMatch: string | null;
+  /** Подключения архива и единственные локальные совпадения по имени, в порядке первого появления. */
+  datasources: {
+    name: string;
+    match: string | null;
+    /** Настройки из архива администратора; у архива редактора — null. */
+    connection: TransferExtraDatasource | null;
+  }[];
   category: string | null;
   /** `false` — категории нет: будет создана (или пропущена — см. `categorySkipped`); без категории — `true`. */
   categoryExists: boolean;

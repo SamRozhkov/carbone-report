@@ -3,7 +3,9 @@ import { PDF_SIGNATURE_PROTECTION_MESSAGE } from './pdf-options';
 import {
   ExportTemplatesBody,
   ImportDecisions,
+  normalizeTransferManifest,
   TransferManifest,
+  TransferManifestLoose,
   transferAttachmentPath,
   transferFilePath,
   type TransferTemplate,
@@ -149,6 +151,46 @@ describe('TransferManifest: строгость и названия', () => {
   });
 });
 
+describe('TransferManifestLoose', () => {
+  it('принимает v1 без datasource и нормализует его к v2', () => {
+    const legacy = manifest([
+      tpl({
+        queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+        params: [
+          {
+            name: 'from',
+            label: 'С',
+            type: 'date',
+            required: true,
+            defaultValue: null,
+            options: null,
+            sql: null,
+            multiple: false,
+            sortOrder: 0,
+          },
+        ],
+      } as never),
+    ]);
+    const loose = TransferManifestLoose.parse({ ...legacy, formatVersion: 1 });
+    const normalized = normalizeTransferManifest(loose);
+    expect(normalized.formatVersion).toBe(2);
+    expect(normalized.templates[0]!.queries[0]!.datasource).toBeNull();
+    expect(normalized.templates[0]!.params[0]!.datasource).toBeNull();
+    expect(TransferManifest.safeParse(normalized).success).toBe(true);
+  });
+
+  it('принимает v2 с именами подключений и отвергает другие версии', () => {
+    const current = manifest([
+      tpl({
+        extraDatasources: [{ name: 'warehouse' }],
+        queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' }],
+      }),
+    ]);
+    expect(normalizeTransferManifest(TransferManifestLoose.parse(current))).toEqual(current);
+    expect(TransferManifestLoose.safeParse({ ...current, formatVersion: 3 }).success).toBe(false);
+  });
+});
+
 describe('ExportTemplatesBody', () => {
   it('идентификаторы в верхнем регистре приводятся к нижнему', () => {
     const id = '3F2B8C1E-0D4A-4B7E-9C55-2A1F6E8D7B90';
@@ -170,23 +212,31 @@ describe('ImportDecisions', () => {
   const ID = '3F2B8C1E-0D4A-4B7E-9C55-2A1F6E8D7B90';
   it('targetId обязателен для update и запрещён для прочих действий', () => {
     const ok = ImportDecisions.parse([
-      { index: 0, action: 'update', datasourceId: ID, targetId: ID, targetUpdatedAt: 'x' },
-      { index: 1, action: 'create', datasourceId: ID },
+      {
+        index: 0,
+        action: 'update',
+        datasourceMap: { src: ID },
+        targetId: ID,
+        targetUpdatedAt: 'x',
+      },
+      { index: 1, action: 'create', datasourceMap: { src: ID } },
       { index: 2, action: 'skip', targetId: null },
     ]);
     expect(ok[0]!.targetId).toBe(ID.toLowerCase());
-    expect(ok[0]!.datasourceId).toBe(ID.toLowerCase());
-    expect(
-      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceId: ID, targetId: ID }])
-        .success,
-    ).toBe(false);
+    expect(ok[0]!.datasourceMap).toEqual({ src: ID.toLowerCase() });
     expect(
       ImportDecisions.safeParse([
-        { index: 0, action: 'copy', datasourceId: ID, targetUpdatedAt: 'x' },
+        { index: 0, action: 'update', datasourceMap: { src: ID }, targetId: ID },
       ]).success,
     ).toBe(false);
     expect(
-      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceId: ID }]).success,
+      ImportDecisions.safeParse([
+        { index: 0, action: 'copy', datasourceMap: { src: ID }, targetUpdatedAt: 'x' },
+      ]).success,
+    ).toBe(false);
+    expect(
+      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceMap: { src: ID } }])
+        .success,
     ).toBe(false);
     for (const action of ['create', 'copy', 'skip'])
       expect(ImportDecisions.safeParse([{ index: 0, action, targetId: ID }]).success).toBe(false);

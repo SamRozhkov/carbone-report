@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "la contraseña es obligatoria",
-    "inUse": "el origen de datos lo usan plantillas",
+    "inUse": "el origen de datos lo usan plantillas, consultas o parámetros",
     "certFailed": "el certificado no superó la verificación: {{message}}",
     "connectFailed": "no se pudo conectar al origen de datos «{{name}}»",
     "connectionLost": "se interrumpió la conexión con el origen de datos «{{name}}»"

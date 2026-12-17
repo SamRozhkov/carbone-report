@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "a senha é obrigatória",
-    "inUse": "a fonte de dados é usada por modelos",
+    "inUse": "a fonte de dados é usada por modelos, consultas ou parâmetros",
     "certFailed": "o certificado não passou na verificação: {{message}}",
     "connectFailed": "não foi possível conectar à fonte de dados “{{name}}”",
     "connectionLost": "a conexão com a fonte de dados “{{name}}” foi interrompida"

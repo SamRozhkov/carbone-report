@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "必须填写密码",
-    "inUse": "该数据源正被模板使用",
+    "inUse": "该数据源正被模板、查询或参数使用",
     "certFailed": "证书未通过验证：{{message}}",
     "connectFailed": "无法连接到数据源“{{name}}”",
     "connectionLost": "与数据源“{{name}}”的连接已中断"

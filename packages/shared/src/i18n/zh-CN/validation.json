@@ -17,6 +17,8 @@
   "param": {
     "selectNeedsOption": "select 至少需要一个选项",
     "sqlRequired": "请填写选项的 SQL 查询",
+    "datasourceRequired": "请为 SQL 列表参数选择连接",
+    "datasourceForbidden": "只有 SQL 列表参数才允许指定连接",
     "sqlNoOptions": "SQL 列表的选项由查询定义",
     "multipleDefaults": "只有多选时才允许多个值",
     "sqlOnlyQuery": "只有“SQL 列表”类型才允许 SQL",

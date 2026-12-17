@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "le mot de passe est obligatoire",
-    "inUse": "la source de données est utilisée par des modèles",
+    "inUse": "la source de données est utilisée par des modèles, des requêtes ou des paramètres",
     "certFailed": "le certificat n’a pas passé la vérification : {{message}}",
     "connectFailed": "impossible de se connecter à la source de données « {{name}} »",
     "connectionLost": "la connexion à la source de données « {{name}} » a été interrompue"

@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { datasources, templateQueries, templates } from '../src/db/schema';
 import { decryptSecret } from '../src/lib/crypto';
+import { ruText } from '../src/lib/errors';
 import {
   createSourceDatabase,
   createTestApp,
@@ -252,7 +253,7 @@ describe('datasources', () => {
     expect(del.statusCode).toBe(409);
     expect(del.json().error).toMatchObject({
       code: 'CONFLICT',
-      message: 'источник используется шаблонами',
+      message: ruText('datasource.inUse'),
     });
   });
 

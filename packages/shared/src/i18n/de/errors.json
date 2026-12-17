@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "Passwort ist erforderlich",
-    "inUse": "die Datenquelle wird von Vorlagen verwendet",
+    "inUse": "die Datenquelle wird von Vorlagen, Abfragen oder Parametern verwendet",
     "certFailed": "Zertifikatsprüfung fehlgeschlagen: {{message}}",
     "connectFailed": "Verbindung zur Datenquelle „{{name}}“ fehlgeschlagen",
     "connectionLost": "Verbindung zur Datenquelle „{{name}}“ unterbrochen"

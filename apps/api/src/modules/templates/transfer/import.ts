@@ -225,7 +225,10 @@ export function resolveDecisions(
     const map = d.datasourceMap ?? {};
     for (const ref of item.datasources) {
       const id = map[ref.name];
-      if (!id) throw badRequest('import.datasourceRequired', { template });
+      if (!id) throw badRequest('import.datasourceRequired', { template, name: ref.name });
+      if (!ctx.datasourceIds.has(id)) throw conflict('import.datasourceGone', { template });
+    }
+    for (const id of Object.values(map)) {
       if (!ctx.datasourceIds.has(id)) throw conflict('import.datasourceGone', { template });
     }
     let name = item.name;

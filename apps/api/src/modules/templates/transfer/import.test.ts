@@ -11,7 +11,7 @@ import type {
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFastify, type App, type AppDeps } from '../../../app';
-import { users } from '../../../db/schema';
+import { datasources, templateQueries, templates, users } from '../../../db/schema';
 import { AppError, registerErrorHandler } from '../../../lib/errors';
 import { makeGuards } from '../../auth/guards';
 import { sessionCookieName, signSession } from '../../auth/session';
@@ -19,7 +19,15 @@ import { registerTemplateRoutes } from '../routes';
 import { makePdf } from '../../pdf/test-pdf';
 import { readTransferArchive, type ArchiveLimits } from './archive';
 import { buildArchive, type ArchiveItem } from './export';
-import { copyName, paramErrors, planImport, resolveDecisions, type ImportLookup } from './import';
+import {
+  applyImport,
+  copyName,
+  paramErrors,
+  planImport,
+  resolveDecisions,
+  type ImportDeps,
+  type ImportLookup,
+} from './import';
 
 const DOC = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(60, 7)]);
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -595,6 +603,28 @@ describe('planImport', () => {
     expect(plan[1]).toMatchObject({ existing: [], categoryExists: true, missingGroups: [] });
   });
 
+  it('два подключения: имена без дублей, match и connection по именам', () => {
+    const mm = manifestFor([DOC]);
+    const warehouse = { name: 'warehouse', host: 'wh', database: 'analytics' };
+    mm.templates[0] = {
+      ...mm.templates[0]!,
+      extraDatasources: [warehouse],
+      queries: [
+        { key: 'one', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' },
+        { key: 'two', sql: 'select 2', mode: 'list', sortOrder: 1, datasource: 'warehouse' },
+      ],
+    };
+    const plan = planImport(
+      mm,
+      lookup({ datasourcesByName: new Map([['src', ['ds1']], ['warehouse', ['ds2']]]) }),
+      ADMIN,
+    );
+    expect(plan[0]!.datasources).toEqual([
+      { name: 'src', match: 'ds1', connection: mm.templates[0]!.datasource },
+      { name: 'warehouse', match: 'ds2', connection: warehouse },
+    ]);
+  });
+
   it('несколько источников с тем же именем — нужен выбор; категория без учёта регистра', () => {
     const plan = planImport(
       m,
@@ -630,6 +660,8 @@ describe('copyName', () => {
 
 describe('resolveDecisions', () => {
   const DS = '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90';
+  const DS2 = '4a3c9d2f-1e5b-4c8e-ad66-3b2f7e9d8a01';
+  const GONE = '00000000-0000-4000-8000-000000000000';
   const item = (index: number, name: string, over: Partial<ImportPreviewItem> = {}) =>
     ({
       index,
@@ -667,7 +699,7 @@ describe('resolveDecisions', () => {
       expect((e as AppError).code).toBe(code);
       expect((e as AppError).status).toBe(status);
       expect((e as AppError).message).toMatch(re);
-      return;
+      return e as AppError;
     }
     throw new Error('ожидалась ошибка');
   };
@@ -711,6 +743,51 @@ describe('resolveDecisions', () => {
       409,
     );
     expect(resolveDecisions([item(0, 'A')], [d(0, 'skip', null)], ctx())[0]!.action).toBe('skip');
+  });
+
+  it('два имени: обе записи обязательны, все id — включая лишние — существуют', () => {
+    const two = item(0, 'A', {
+      datasources: [
+        { name: 'src', match: DS, connection: null },
+        { name: 'warehouse', match: DS2, connection: null },
+      ],
+    });
+    const context = { ...ctx(), datasourceIds: new Set([DS, DS2]) };
+    const decision = (datasourceMap: Record<string, string>): ImportDecision => ({
+      index: 0,
+      action: 'create',
+      datasourceMap,
+      targetId: null,
+      targetUpdatedAt: null,
+    });
+    expect(resolveDecisions([two], [decision({ src: DS, warehouse: DS2 })], context)[0])
+      .toMatchObject({ datasourceMap: { src: DS, warehouse: DS2 } });
+
+    const missing = fails(
+      () => resolveDecisions([two], [decision({ src: DS })], context),
+      /выберите источник/,
+    );
+    expect(missing.msg).toEqual({
+      key: 'import.datasourceRequired',
+      params: { template: 'A', name: 'warehouse' },
+    });
+    fails(
+      () => resolveDecisions([two], [decision({ src: DS, warehouse: GONE })], context),
+      /источник данных не найден/,
+      'CONFLICT',
+      409,
+    );
+    fails(
+      () =>
+        resolveDecisions(
+          [two],
+          [decision({ src: DS, warehouse: DS2, unused: GONE })],
+          context,
+        ),
+      /источник данных не найден/,
+      'CONFLICT',
+      409,
+    );
   });
 
   it('create при занятом имени (шаблон появился после предпросмотра) — 409', () => {
@@ -793,6 +870,107 @@ describe('resolveDecisions', () => {
     const bad = item(0, 'A', { errors: ['параметр «a»: плохо'] });
     fails(() => resolveDecisions([bad], [d(0, 'create')], ctx()), /плохо/, 'IMPORT_INVALID');
     expect(resolveDecisions([bad], [d(0, 'skip')], ctx())[0]!.action).toBe('skip');
+  });
+});
+
+// ---- Применение: отображение имён подключений в id ----
+
+function fakeImportDb() {
+  const journal = new Map<unknown, unknown[]>();
+  const sourceRows = [
+    { id: '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90', name: 'src' },
+    { id: '4a3c9d2f-1e5b-4c8e-ad66-3b2f7e9d8a01', name: 'warehouse' },
+  ];
+  const chain = (rows: unknown[]) => {
+    const c: Record<string, unknown> = {};
+    for (const method of ['leftJoin', 'where', 'orderBy', 'for']) c[method] = () => c;
+    c.then = (resolve: (value: unknown[]) => unknown) => Promise.resolve(rows).then(resolve);
+    return c;
+  };
+  const record = (table: unknown, rows: unknown) => {
+    const values = Array.isArray(rows) ? rows : [rows];
+    journal.set(table, [...(journal.get(table) ?? []), ...values]);
+  };
+  const tx = {
+    select: () => ({ from: (table: unknown) => chain(table === datasources ? sourceRows : []) }),
+    insert: (table: unknown) => ({
+      values: (rows: unknown) => {
+        record(table, rows);
+        return Promise.resolve([]);
+      },
+    }),
+    update: (table: unknown) => ({
+      set: (rows: unknown) => {
+        record(table, rows);
+        return { where: async () => [] };
+      },
+    }),
+    delete: () => ({ where: async () => [] }),
+    execute: async () => [],
+  };
+  const db = {
+    select: tx.select,
+    transaction: async (fn: (transaction: typeof tx) => unknown) => fn(tx),
+  };
+  return {
+    deps: { db, storage: { write: async () => {} } } as unknown as ImportDeps,
+    inserted: (table: unknown) => journal.get(table) ?? [],
+  };
+}
+
+describe('applyImport', () => {
+  const SRC = '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90';
+  const WAREHOUSE = '4a3c9d2f-1e5b-4c8e-ad66-3b2f7e9d8a01';
+  const actor = { id: SRC, role: 'admin' } as Parameters<typeof applyImport>[3];
+  const zipFor = (m: TransferManifest, raw: unknown = m) =>
+    rawZip([
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify(raw)) },
+      { name: m.templates[0]!.file, data: DOC },
+    ]);
+
+  it('архив v1: запрос получает datasourceId подключения шаблона', async () => {
+    const m = manifestFor([DOC]);
+    m.templates[0]!.queries = [
+      { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null },
+    ];
+    const { datasource: _, ...legacyQuery } = m.templates[0]!.queries[0]!;
+    const legacy = {
+      ...m,
+      formatVersion: 1,
+      templates: [{ ...m.templates[0]!, queries: [legacyQuery] }],
+    };
+    const { deps, inserted } = fakeImportDb();
+    await applyImport(
+      deps,
+      zipFor(m, legacy),
+      [{ index: 0, action: 'create', datasourceMap: { src: SRC } }],
+      actor,
+    );
+    expect(inserted(templateQueries)).toEqual([
+      expect.objectContaining({ key: 'rows', datasourceId: SRC }),
+    ]);
+  });
+
+  it('архив v2: запрос получает id из datasourceMap своего имени', async () => {
+    const m = manifestFor([DOC]);
+    m.templates[0] = {
+      ...m.templates[0]!,
+      extraDatasources: [{ name: 'warehouse', host: 'wh' }],
+      queries: [
+        { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' },
+      ],
+    };
+    const { deps, inserted } = fakeImportDb();
+    await applyImport(
+      deps,
+      zipFor(m),
+      [{ index: 0, action: 'create', datasourceMap: { src: SRC, warehouse: WAREHOUSE } }],
+      actor,
+    );
+    expect(inserted(templateQueries)).toEqual([
+      expect.objectContaining({ key: 'rows', datasourceId: WAREHOUSE }),
+    ]);
+    expect(inserted(templates)).toEqual([expect.objectContaining({ datasourceId: SRC })]);
   });
 });
 

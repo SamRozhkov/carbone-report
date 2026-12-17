@@ -23,7 +23,7 @@ const actionLabel = (a: ImportAction) => i18n.t(`templates:importAction.${a}`);
 /** Выбор по строке предпросмотра. */
 interface Row {
   action: ImportAction;
-  datasourceId: string;
+  datasourceMap: Record<string, string>;
   targetId: string;
   /** После повторного предпросмотра: что изменилось в строке (строка выделяется). */
   note?: string;
@@ -35,7 +35,7 @@ function defaultRow(t: ImportPreviewItem): Row {
     t.errors.length > 0 ? 'skip' : t.existing.length > 0 ? 'update' : 'create';
   return {
     action,
-    datasourceId: t.datasourceMatch ?? '',
+    datasourceMap: Object.fromEntries(t.datasources.map((d) => [d.name, d.match ?? ''])),
     targetId: t.existing[0]?.id ?? '',
   };
 }
@@ -81,34 +81,44 @@ function mergeRow(
     if (before && before.updatedAt !== now.updatedAt)
       notes.push(i18n.t('templates:import.noteTargetChanged'));
   }
-  let datasourceId = p.datasourceId;
-  if (datasourceId && datasourceIds && !datasourceIds.has(datasourceId)) {
-    datasourceId = d.datasourceId;
-    notes.push(i18n.t('templates:import.noteDatasourceGone'));
+  const datasourceMap = { ...d.datasourceMap };
+  let datasourceGone = false;
+  for (const source of t.datasources) {
+    const selected = p.datasourceMap[source.name];
+    if (!selected) continue;
+    if (datasourceIds && !datasourceIds.has(selected)) {
+      datasourceGone = true;
+      continue;
+    }
+    datasourceMap[source.name] = selected;
   }
+  if (datasourceGone) notes.push(i18n.t('templates:import.noteDatasourceGone'));
   const note =
     notes.length > 1
       ? i18n.t('templates:import.notesTwo', { first: notes[0], second: notes[1] })
       : notes[0];
-  return { action: p.action, datasourceId, targetId, note };
+  return { action: p.action, datasourceMap, targetId, note };
 }
 
-function rowReady(r: Row): boolean {
+function rowReady(t: ImportPreviewItem, r: Row): boolean {
   if (r.action === 'skip') return true;
-  if (!r.datasourceId) return false;
+  if (t.datasources.some((d) => !r.datasourceMap[d.name])) return false;
   return r.action !== 'update' || !!r.targetId;
 }
 
 function toDecision(t: ImportPreviewItem, r: Row): ImportDecision {
   const index = t.index;
   if (r.action === 'skip') return { index, action: 'skip' };
-  if (r.action !== 'update') return { index, action: r.action, datasourceId: r.datasourceId };
+  const datasourceMap = Object.fromEntries(
+    t.datasources.map((d) => [d.name, r.datasourceMap[d.name]!]),
+  );
+  if (r.action !== 'update') return { index, action: r.action, datasourceMap };
   // Время изменения цели из предпросмотра: изменённый после него шаблон API не обновит (409).
   const targetUpdatedAt = t.existing.find((e) => e.id === r.targetId)?.updatedAt ?? '';
   return {
     index,
     action: 'update',
-    datasourceId: r.datasourceId,
+    datasourceMap,
     targetId: r.targetId,
     targetUpdatedAt,
   };
@@ -117,6 +127,14 @@ function toDecision(t: ImportPreviewItem, r: Row): ImportDecision {
 function messageOf(e: unknown): string {
   if (e instanceof ApiRequestError && e.status === 413) return i18n.t('templates:import.tooBig');
   return errorMessage(e);
+}
+
+function connectionDetails(connection: ImportPreviewItem['datasources'][number]['connection']) {
+  if (!connection?.host) return '';
+  const target = `${connection.host}${connection.port ? `:${connection.port}` : ''}${
+    connection.database ? `/${connection.database}` : ''
+  }`;
+  return [target, connection.username].filter(Boolean).join(' · ');
 }
 
 /** Загрузка шаблонов из архива (§33.3): файл → предпросмотр → решения по строкам → итог. */
@@ -225,7 +243,7 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
     preview !== null &&
     rows.length === preview.templates.length &&
     rows.some((r) => r.action !== 'skip') &&
-    rows.every(rowReady);
+    rows.every((r, i) => rowReady(preview.templates[i]!, r));
   // 409: данные изменились после предпросмотра — предлагаем повторить его.
   const conflict =
     apply.error instanceof ApiRequestError && apply.error.status === 409 && file !== null;
@@ -330,43 +348,52 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
       },
     },
     {
-      id: 'datasource',
+      id: 'datasources',
       name: tr('templates:import.datasource'),
-      width: 240,
+      width: 280,
       template: (t, i) => {
         const r = rows[i];
         if (!r) return null;
         if (r.action === 'skip') return <Text color="secondary">—</Text>;
         return (
-          <div style={{ display: 'grid', gap: 4 }}>
-            <Select
-              aria-label={tr('templates:import.datasourceAria', { name: t.name })}
-              placeholder={tr('templates:import.chooseDatasource')}
-              validationState={r.datasourceId ? undefined : 'invalid'}
-              value={r.datasourceId ? [r.datasourceId] : []}
-              disabled={busy || datasources.isLoading}
-              onUpdate={([v]) => patch(i, { datasourceId: v ?? '' })}
-              options={dsOptions}
-              width="max"
-            />
-            {!t.datasourceMatch && (
-              <Text variant="caption-2" color="secondary">
-                {tr(
-                  t.datasource.host
-                    ? 'templates:import.inArchiveHost'
-                    : 'templates:import.inArchive',
-                  {
-                    name: t.datasource.name,
-                    host: t.datasource.host,
-                    problem:
-                      (datasources.data ?? []).filter((d) => d.name === t.datasource.name).length >
-                      1
+          <div style={{ display: 'grid', gap: 12 }}>
+            {t.datasources.map((d) => {
+              const details = connectionDetails(d.connection);
+              return (
+                <div key={d.name} style={{ display: 'grid', gap: 4 }}>
+                  <Text>{d.name}</Text>
+                  {details && (
+                    <Text variant="caption-2" color="secondary">
+                      {details}
+                    </Text>
+                  )}
+                  <Select
+                    aria-label={tr('templates:import.datasourceAria', {
+                      name: t.name,
+                      datasource: d.name,
+                    })}
+                    placeholder={tr('templates:import.chooseDatasource')}
+                    validationState={r.datasourceMap[d.name] ? undefined : 'invalid'}
+                    value={r.datasourceMap[d.name] ? [r.datasourceMap[d.name]!] : []}
+                    disabled={busy || datasources.isLoading}
+                    onUpdate={([v]) =>
+                      patch(i, {
+                        datasourceMap: { ...r.datasourceMap, [d.name]: v ?? '' },
+                      })
+                    }
+                    options={dsOptions}
+                    width="max"
+                  />
+                  {!d.match && (
+                    <Text variant="caption-2" color="secondary">
+                      {(datasources.data ?? []).filter((local) => local.name === d.name).length > 1
                         ? tr('templates:import.datasourceAmbiguous')
-                        : tr('templates:import.datasourceNotFound'),
-                  },
-                )}
-              </Text>
-            )}
+                        : tr('templates:import.datasourceNotFound')}
+                    </Text>
+                  )}
+                </div>
+              );
+            })}
           </div>
         );
       },

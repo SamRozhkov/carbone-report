@@ -114,7 +114,11 @@ const checkTransferParam = (
   ctx: z.RefinementCtx,
 ) =>
   refineTemplateParam(
-    { ...p, datasourceId: p.type === 'query' ? MANIFEST_DS_PLACEHOLDER : undefined },
+    {
+      ...p,
+      datasourceId:
+        p.type === 'query' || p.datasource != null ? MANIFEST_DS_PLACEHOLDER : undefined,
+    },
     ctx,
   );
 export const TransferParam = TransferParamBase.superRefine(checkTransferParam);

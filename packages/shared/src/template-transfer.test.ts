@@ -123,6 +123,20 @@ describe('TransferManifest', () => {
     );
   });
 
+  it('отклоняет подключение у параметра не-query', () => {
+    const result = TransferManifest.safeParse(
+      manifest([tpl({ params: [{ ...tpl().params[0]!, datasource: 'warehouse' }] })]),
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: ['templates', 0, 'params', 0, 'datasourceId'],
+        message: 'v:param.datasourceForbidden',
+      }),
+    );
+  });
+
   it('запросы и параметры проверяются схемами ручного ввода', () => {
     const badKey = tpl({
       queries: [{ key: 'params', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],

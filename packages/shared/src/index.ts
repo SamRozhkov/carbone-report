@@ -73,7 +73,7 @@ export const TemplateParamFields = z.object({
   required: z.boolean(),
   defaultValue: ParamValue,
   options: z.array(SelectOption).min(1).nullable(),
-  /** Только для type=query: запрос вариантов к источнику шаблона; :name — ссылки на другие параметры. */
+  /** Только для type=query: запрос вариантов к выбранному подключению; :name — ссылки на другие параметры. */
   sql: z.string().nullable().default(null),
   /** Только для type=query: подключение, в котором выполняется sql. */
   datasourceId: z.uuid().optional(),

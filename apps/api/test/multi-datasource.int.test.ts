@@ -79,8 +79,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await t.close();
-  await pg2.stop();
+  try {
+    await t.close();
+  } finally {
+    await pg2.stop();
+  }
 });
 
 describe('несколько подключений данных на шаблон', () => {

@@ -234,6 +234,8 @@
     "labelAria": "Label of parameter {{n}}",
     "type": "Type",
     "typeAria": "Type of parameter {{n}}",
+    "datasource": "Data source",
+    "datasourceAria": "Data source of parameter {{n}}",
     "type_string": "String",
     "type_number": "Number",
     "type_date": "Date",

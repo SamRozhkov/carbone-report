@@ -234,6 +234,8 @@
     "labelAria": "Beschriftung des Parameters {{n}}",
     "type": "Typ",
     "typeAria": "Typ des Parameters {{n}}",
+    "datasource": "Datenquelle",
+    "datasourceAria": "Datenquelle des Parameters {{n}}",
     "type_string": "Zeichenkette",
     "type_number": "Zahl",
     "type_date": "Datum",

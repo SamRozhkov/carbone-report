@@ -235,6 +235,8 @@
     "labelAria": "Rótulo do parâmetro {{n}}",
     "type": "Tipo",
     "typeAria": "Tipo do parâmetro {{n}}",
+    "datasource": "Fonte de dados",
+    "datasourceAria": "Fonte de dados do parâmetro {{n}}",
     "type_string": "Texto",
     "type_number": "Número",
     "type_date": "Data",

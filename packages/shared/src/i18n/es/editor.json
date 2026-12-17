@@ -235,6 +235,8 @@
     "labelAria": "Etiqueta del parámetro {{n}}",
     "type": "Tipo",
     "typeAria": "Tipo del parámetro {{n}}",
+    "datasource": "Origen de datos",
+    "datasourceAria": "Origen de datos del parámetro {{n}}",
     "type_string": "Cadena",
     "type_number": "Número",
     "type_date": "Fecha",

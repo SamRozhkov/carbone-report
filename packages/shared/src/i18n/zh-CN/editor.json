@@ -233,6 +233,8 @@
     "labelAria": "参数 {{n}} 的显示名称",
     "type": "类型",
     "typeAria": "参数 {{n}} 的类型",
+    "datasource": "数据源",
+    "datasourceAria": "参数 {{n}} 的数据源",
     "type_string": "字符串",
     "type_number": "数字",
     "type_date": "日期",

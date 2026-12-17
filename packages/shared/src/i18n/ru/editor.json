@@ -236,6 +236,8 @@
     "labelAria": "Подпись параметра {{n}}",
     "type": "Тип",
     "typeAria": "Тип параметра {{n}}",
+    "datasource": "Подключение",
+    "datasourceAria": "Подключение параметра {{n}}",
     "type_string": "Строка",
     "type_number": "Число",
     "type_date": "Дата",

@@ -235,6 +235,8 @@
     "labelAria": "Libellé du paramètre {{n}}",
     "type": "Type",
     "typeAria": "Type du paramètre {{n}}",
+    "datasource": "Source de données",
+    "datasourceAria": "Source de données du paramètre {{n}}",
     "type_string": "Chaîne",
     "type_number": "Nombre",
     "type_date": "Date",

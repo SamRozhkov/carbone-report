@@ -36,12 +36,17 @@ const newer = {
   params: [{ ...t.params[0]!, name: 'other' }],
 } as TemplateAdminDetails;
 
+const datasources = [
+  { id: 'd1', name: 'Основная БД' },
+  { id: 'd2', name: 'Склад' },
+];
+
 function Harness({ initial, next }: { initial: TemplateAdminDetails; next: TemplateAdminDetails }) {
   const [tpl, setTpl] = useState(initial);
   return (
     <>
       <button onClick={() => setTpl(next)}>refresh</button>
-      <ParamsTab template={tpl} />
+      <ParamsTab datasources={datasources} template={tpl} />
     </>
   );
 }
@@ -55,7 +60,7 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...t, params: body } }),
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     const options = await screen.findByLabelText('Варианты параметра 2');
     await userEvent.clear(options);
     await userEvent.type(options, 'new=Новый{enter}done=Готов');
@@ -109,7 +114,7 @@ describe('ParamsTab', () => {
               },
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Сохранить параметры' }));
     expect(await screen.findByText('имя: латиница, цифры и _')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить параметры' }));
@@ -126,7 +131,7 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...t, params: body } }),
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Выше: параметр 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Удалить параметр 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить параметры' }));
@@ -150,7 +155,7 @@ describe('ParamsTab', () => {
           validation([{ path: '/1/options/0/value', message: 'значение не может быть пустым' }]),
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Сохранить параметры' }));
     const msg = await screen.findByText('значение не может быть пустым');
     expect(msg).toHaveAttribute('data-testid', 'field-error');
@@ -182,7 +187,7 @@ describe('ParamsTab', () => {
         },
       ],
     } as unknown as TemplateAdminDetails;
-    renderWithProviders(<ParamsTab template={withQuery} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Сохранить параметры' }));
     expect(await screen.findByText(message)).toHaveAttribute('data-testid', 'field-error');
   });
@@ -195,7 +200,7 @@ describe('ParamsTab', () => {
         handler: () => validation([{ path: '/7/name', message: 'нет такой строки' }]),
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Сохранить параметры' }));
     const msg = await screen.findByText(/7\.name: нет такой строки/);
     expect(msg).not.toHaveAttribute('data-testid', 'field-error');
@@ -203,7 +208,7 @@ describe('ParamsTab', () => {
 
   it('после удаления строки DOM-узлы строк не переиспользуются (стабильные ключи)', async () => {
     mockApi([]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     const row2Input = await screen.findByLabelText('Имя параметра 2');
     await userEvent.click(screen.getByRole('button', { name: 'Удалить параметр 1' }));
     expect(screen.getByLabelText('Имя параметра 1')).toBe(row2Input);
@@ -236,9 +241,12 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...t, params: body } }),
       },
     ]);
-    renderWithProviders(<ParamsTab template={t} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={t} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Добавить параметр' }));
     await pickOption(screen.getByRole('combobox', { name: 'Тип параметра 3' }), 'SQL-список');
+    expect(screen.getByRole('combobox', { name: 'Подключение параметра 3' })).toHaveTextContent(
+      'Основная БД',
+    );
     const sql = screen.getByLabelText('SQL параметра 3');
     await userEvent.type(sql, 'select id from c where r = :from and x::int = 1');
     expect(screen.getByText('зависит от: from')).toBeInTheDocument();
@@ -254,6 +262,7 @@ describe('ParamsTab', () => {
       defaultValue: null,
       options: null,
       sql: 'select id from c where r = :from and x::int = 1',
+      datasourceId: 'd1',
       multiple: true,
     });
     expect(body[0]).toMatchObject({ sql: null, multiple: false });
@@ -272,11 +281,32 @@ describe('ParamsTab', () => {
         defaultValue: null,
         options: null,
         sql: 'select id as value, name as label from city where d > :from',
+        datasourceId: 'd2',
         multiple: false,
         dependsOn: ['from'],
       },
     ],
   } as TemplateAdminDetails;
+
+  it('ParamsTab: у параметра query селект подключения', async () => {
+    const { calls } = mockApi([
+      {
+        method: 'PUT',
+        path: '/api/templates/t1/params',
+        handler: ({ body }) => ({ body: { ...withQuery, params: body } }),
+      },
+    ]);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
+    const datasource = await screen.findByRole('combobox', { name: 'Подключение параметра 2' });
+    expect(datasource).toHaveTextContent('Склад');
+    await pickOption(datasource, 'Основная БД');
+    expect(screen.getByRole('button', { name: 'Проверить: параметр 2' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить параметры' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const body = calls.find((c) => c.method === 'PUT')!.body as Record<string, unknown>[];
+    expect(body[1]).toMatchObject({ name: 'city', datasourceId: 'd1' });
+    expect(body[0]).not.toHaveProperty('datasourceId');
+  });
 
   it('ошибка сервера 1.sql показывается у поля SQL второй строки', async () => {
     mockApi([
@@ -286,7 +316,7 @@ describe('ParamsTab', () => {
         handler: () => validation([{ path: '/1/sql', message: 'циклическая зависимость' }]),
       },
     ]);
-    renderWithProviders(<ParamsTab template={withQuery} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Сохранить параметры' }));
     const msg = await screen.findByText('циклическая зависимость');
     expect(msg).toHaveAttribute('data-testid', 'field-error');
@@ -301,7 +331,7 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...withQuery, params: body } }),
       },
     ]);
-    const { queryClient } = renderWithProviders(<ParamsTab template={withQuery} />);
+    const { queryClient } = renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     const key = ['param-options', 't1', 'city', { from: '2026-01-01' }];
     queryClient.setQueryData(key, { options: [{ value: 1, label: 'Старый' }] });
     queryClient.setQueryData(['param-options', 't2', 'city', {}], { options: [] });
@@ -321,7 +351,7 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...withQuery, params: body } }),
       },
     ]);
-    renderWithProviders(<ParamsTab template={withQuery} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     const input = await screen.findByRole('textbox', { name: 'По умолчанию' });
     await userEvent.type(input, ' 4 2 ');
     expect(input).toHaveValue('4 2 ');
@@ -344,7 +374,7 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...withMulti, params: body } }),
       },
     ]);
-    renderWithProviders(<ParamsTab template={withMulti} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withMulti} />);
     const input = await screen.findByRole('textbox', { name: 'По умолчанию' });
     await userEvent.type(input, typed);
     const shown = (input as HTMLInputElement).value;
@@ -373,7 +403,7 @@ describe('ParamsTab', () => {
       ...withMulti,
       params: [withMulti.params[0]!, { ...withMulti.params[1]!, defaultValue: ['3', '4'] }],
     } as TemplateAdminDetails;
-    renderWithProviders(<ParamsTab template={tpl} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={tpl} />);
     expect(await screen.findByRole('textbox', { name: 'По умолчанию' })).toHaveValue('3, 4');
   });
 
@@ -414,7 +444,7 @@ describe('ParamsTab', () => {
         },
       ],
     } as TemplateAdminDetails;
-    renderWithProviders(<ParamsTab template={tpl} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={tpl} />);
     expect(
       screen.getAllByText('«Компания» — множественный выбор: сравнивайте через = any(:company)'),
     ).toHaveLength(1);
@@ -449,7 +479,7 @@ describe('ParamsTab', () => {
         },
       },
     ]);
-    renderWithProviders(<ParamsTab template={withQuery} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Проверить: параметр 2' }));
     expect(await screen.findByText(/всего вариантов: 25/)).toBeInTheDocument();
     expect(screen.getByText('Город 20 (20)')).toBeInTheDocument();
@@ -468,7 +498,7 @@ describe('ParamsTab', () => {
         body: { error: { code: 'SQL_ERROR', message: 'ошибка SQL: syntax error' } },
       },
     ]);
-    renderWithProviders(<ParamsTab template={withQuery} />);
+    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
     const check = await screen.findByRole('button', { name: 'Проверить: параметр 2' });
     await userEvent.click(check);
     expect(await screen.findByText('ошибка SQL: syntax error')).toBeInTheDocument();
@@ -521,7 +551,15 @@ describe('ParamsTab на en', () => {
         },
       ],
     } as TemplateAdminDetails;
-    renderWithProviders(<ParamsTab template={latin} />);
+    renderWithProviders(
+      <ParamsTab
+        datasources={[
+          { id: 'd1', name: 'Main DB' },
+          { id: 'd2', name: 'Warehouse' },
+        ]}
+        template={latin}
+      />,
+    );
     expect(await screen.findByRole('textbox', { name: 'Name of parameter 1' })).toHaveValue('from');
     expect(screen.getAllByText('Name (in SQL — :name)')).toHaveLength(4);
     expect(screen.getByRole('combobox', { name: 'Type of parameter 2' })).toHaveTextContent('List');

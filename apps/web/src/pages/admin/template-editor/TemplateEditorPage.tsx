@@ -194,7 +194,7 @@ export function TemplateEditorPage() {
         {tab === 'data' && <DataTab {...tabProps} />}
         {tab === 'charts' && <ChartsTab {...tabProps} />}
         {tab === 'pdf' && <PdfTab template={tpl} />}
-        {tab === 'params' && <ParamsTab template={tpl} />}
+        {tab === 'params' && <ParamsTab template={tpl} datasources={tabProps.datasources} />}
         {tab === 'preview' && <PreviewTab {...tabProps} />}
         {tab === 'settings' && (
           <SettingsTab template={tpl} holder={documentVisited ? lock.holder : undefined} />

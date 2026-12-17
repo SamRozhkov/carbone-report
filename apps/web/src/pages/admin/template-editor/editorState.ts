@@ -1,4 +1,9 @@
-import type { ParamsInput, TemplateAdminDetails, TemplateParam } from '@carbone-reports/shared';
+import type {
+  DatasourceOption,
+  ParamsInput,
+  TemplateAdminDetails,
+  TemplateParam,
+} from '@carbone-reports/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { initialValues } from '../../../lib/params';
 import { useStoredState } from '../../../lib/storage';
@@ -29,6 +34,7 @@ export function usePreviewData(templateId: string) {
 
 export interface TabProps {
   template: TemplateAdminDetails;
+  datasources: DatasourceOption[];
   testParams: ParamsInput;
   onTestParams: (v: ParamsInput) => void;
   previewData: Record<string, unknown> | null;

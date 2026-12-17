@@ -115,6 +115,7 @@
     "add": "Añadir consulta",
     "key": "Clave (en la plantilla: d.clave)",
     "keyAria": "Clave de la consulta",
+    "datasource": "Origen de datos",
     "mode_list": "Lista de filas",
     "mode_single": "Una fila",
     "remove": "Eliminar consulta",

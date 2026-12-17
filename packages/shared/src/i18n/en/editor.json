@@ -115,6 +115,7 @@
     "add": "Add query",
     "key": "Key (in the template — d.key)",
     "keyAria": "Query key",
+    "datasource": "Data source",
     "mode_list": "List of rows",
     "mode_single": "Single row",
     "remove": "Delete query",

@@ -56,6 +56,11 @@ export function TemplateEditorPage() {
     (!!template.data && !('queries' in template.data)) ||
     (template.error instanceof ApiRequestError && template.error.status === 403);
   const tpl = forbidden ? undefined : template.data;
+  const datasources = useQuery({
+    queryKey: ['datasources', 'options'],
+    queryFn: api.datasources.options,
+    enabled: !!tpl,
+  });
   const [testParams, setTestParams] = useTestParams(id, tpl?.params ?? []);
   const [previewData, setPreviewData] = usePreviewData(id);
 
@@ -104,6 +109,7 @@ export function TemplateEditorPage() {
   };
   const tabProps = {
     template: tpl,
+    datasources: datasources.data ?? [],
     testParams,
     onTestParams: setTestParams,
     previewData,

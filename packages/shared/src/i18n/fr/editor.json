@@ -115,6 +115,7 @@
     "add": "Ajouter une requête",
     "key": "Clé (dans le modèle — d.clé)",
     "keyAria": "Clé de la requête",
+    "datasource": "Source de données",
     "mode_list": "Liste de lignes",
     "mode_single": "Une ligne",
     "remove": "Supprimer la requête",

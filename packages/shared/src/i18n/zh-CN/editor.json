@@ -115,6 +115,7 @@
     "add": "添加查询",
     "key": "键（在模板中为 d.键）",
     "keyAria": "查询键",
+    "datasource": "数据源",
     "mode_list": "行列表",
     "mode_single": "单行",
     "remove": "删除查询",

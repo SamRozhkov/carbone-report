@@ -115,6 +115,7 @@
     "add": "Adicionar consulta",
     "key": "Chave (no modelo — d.chave)",
     "keyAria": "Chave da consulta",
+    "datasource": "Fonte de dados",
     "mode_list": "Lista de linhas",
     "mode_single": "Uma linha",
     "remove": "Excluir consulta",

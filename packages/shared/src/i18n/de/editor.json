@@ -115,6 +115,7 @@
     "add": "Abfrage hinzufügen",
     "key": "Schlüssel (in der Vorlage — d.schlüssel)",
     "keyAria": "Abfrageschlüssel",
+    "datasource": "Datenquelle",
     "mode_list": "Liste von Zeilen",
     "mode_single": "Eine Zeile",
     "remove": "Abfrage löschen",

@@ -175,6 +175,14 @@ export function TemplateEditorPage() {
           />
         </div>
       )}
+      {(tab === 'data' || tab === 'params') && datasources.error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorAlert
+            error={datasources.error}
+            title={t('editor:settings.datasourcesLoadFailed')}
+          />
+        </div>
+      )}
       <TabProvider value={tab} onUpdate={selectTab}>
         <TabList>
           {TABS.map((id) => (

@@ -81,8 +81,7 @@ function fakeDb(rows: TableRows): Db {
   const chain = (table: unknown, conds: Array<[string, unknown]>): unknown => {
     const q: Record<string, unknown> = {};
     q.from = (t: unknown) => chain(t, []);
-    for (const m of ['orderBy', 'limit', 'offset', 'for', 'innerJoin', 'leftJoin'])
-      q[m] = () => q;
+    for (const m of ['orderBy', 'limit', 'offset', 'for', 'innerJoin', 'leftJoin']) q[m] = () => q;
     q.where = (...cs: unknown[]) => chain(table, [...conds, ...cs.flatMap(condsOf)]);
     q.then = (onF: (v: unknown) => unknown, onR: (e: unknown) => unknown) => {
       const all = byTable.get(table) ?? [];
@@ -106,7 +105,10 @@ function fakeSource(rowsFor: (sql: string) => Row[], name = 'src') {
         const rows = rowsFor(c.text);
         let read = false;
         return {
-          read(_n: number, cb: (err: Error | undefined, r: Row[], f?: { fields?: unknown[] }) => void) {
+          read(
+            _n: number,
+            cb: (err: Error | undefined, r: Row[], f?: { fields?: unknown[] }) => void,
+          ) {
             if (read) return cb(undefined, [], { fields: [] });
             read = true;
             cb(undefined, rows, { fields: rows[0] ? Object.keys(rows[0]) : [] });

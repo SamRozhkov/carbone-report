@@ -77,8 +77,7 @@ function fakeDb(rows: TableRows): Db {
   const chain = (table: unknown, conds: Array<[string, unknown]>): unknown => {
     const q: Record<string, unknown> = {};
     q.from = (t: unknown) => chain(t, []);
-    for (const m of ['orderBy', 'limit', 'offset', 'for', 'innerJoin', 'leftJoin'])
-      q[m] = () => q;
+    for (const m of ['orderBy', 'limit', 'offset', 'for', 'innerJoin', 'leftJoin']) q[m] = () => q;
     q.where = (...cs: unknown[]) => chain(table, [...conds, ...cs.flatMap(condsOf)]);
     q.then = (onF: (v: unknown) => unknown, onR: (e: unknown) => unknown) => {
       const all = byTable.get(table) ?? [];
@@ -144,9 +143,7 @@ describe('PUT /api/templates/:id/queries', () => {
     ]);
     expect(r.statusCode).toBe(400);
     expect(r.json().error.code).toBe('BAD_REQUEST');
-    expect(r.json().error.message).toBe(
-      createTranslator('ru')('errors:notFound.datasource'),
-    );
+    expect(r.json().error.message).toBe(createTranslator('ru')('errors:notFound.datasource'));
   });
 });
 

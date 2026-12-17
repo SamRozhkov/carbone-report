@@ -234,7 +234,10 @@ async function runExport(
   for (const p of ps) if (p.type === 'query' && p.datasourceId !== null) dsIds.add(p.datasourceId);
   const dsRows =
     dsIds.size > 0
-      ? await db.select().from(datasources).where(inArray(datasources.id, [...dsIds]))
+      ? await db
+          .select()
+          .from(datasources)
+          .where(inArray(datasources.id, [...dsIds]))
       : [];
   const dsById = new Map(dsRows.map((d) => [d.id, d]));
 
@@ -331,7 +334,8 @@ async function runExport(
             mode: q.mode,
             sortOrder: q.sortOrder,
             // null — подключение шаблона: совместимость с архивами, где выбора не было.
-            datasource: q.datasourceId === row.datasourceId ? null : dsById.get(q.datasourceId)!.name,
+            datasource:
+              q.datasourceId === row.datasourceId ? null : dsById.get(q.datasourceId)!.name,
           })),
         params: ps
           .filter((p) => p.templateId === id)

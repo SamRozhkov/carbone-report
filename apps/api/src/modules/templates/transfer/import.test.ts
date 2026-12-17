@@ -616,7 +616,12 @@ describe('planImport', () => {
     };
     const plan = planImport(
       mm,
-      lookup({ datasourcesByName: new Map([['src', ['ds1']], ['warehouse', ['ds2']]]) }),
+      lookup({
+        datasourcesByName: new Map([
+          ['src', ['ds1']],
+          ['warehouse', ['ds2']],
+        ]),
+      }),
       ADMIN,
     );
     expect(plan[0]!.datasources).toEqual([
@@ -760,8 +765,9 @@ describe('resolveDecisions', () => {
       targetId: null,
       targetUpdatedAt: null,
     });
-    expect(resolveDecisions([two], [decision({ src: DS, warehouse: DS2 })], context)[0])
-      .toMatchObject({ datasourceMap: { src: DS, warehouse: DS2 } });
+    expect(
+      resolveDecisions([two], [decision({ src: DS, warehouse: DS2 })], context)[0],
+    ).toMatchObject({ datasourceMap: { src: DS, warehouse: DS2 } });
 
     const missing = fails(
       () => resolveDecisions([two], [decision({ src: DS })], context),
@@ -778,12 +784,7 @@ describe('resolveDecisions', () => {
       409,
     );
     fails(
-      () =>
-        resolveDecisions(
-          [two],
-          [decision({ src: DS, warehouse: DS2, unused: GONE })],
-          context,
-        ),
+      () => resolveDecisions([two], [decision({ src: DS, warehouse: DS2, unused: GONE })], context),
       /источник данных не найден/,
       'CONFLICT',
       409,

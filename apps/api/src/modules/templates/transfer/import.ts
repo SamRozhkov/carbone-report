@@ -128,8 +128,7 @@ export function planImport(
     for (const p of t.params) pushDs(p.datasource);
     // Настройки подключения в архиве есть только у администратора (host задан).
     const connectionOf = (name: string) => {
-      if (name === t.datasource.name)
-        return t.datasource.host !== undefined ? t.datasource : null;
+      if (name === t.datasource.name) return t.datasource.host !== undefined ? t.datasource : null;
       const extra = t.extraDatasources?.find((d) => d.name === name);
       return extra && extra.host !== undefined ? extra : null;
     };
@@ -142,7 +141,11 @@ export function planImport(
       datasources: dsNames.map((name) => {
         // Несколько источников с одним именем — неоднозначно: пусть выберет администратор.
         const local = lookup.datasourcesByName.get(name) ?? [];
-        return { name, match: local.length === 1 ? local[0]! : null, connection: connectionOf(name) };
+        return {
+          name,
+          match: local.length === 1 ? local[0]! : null,
+          connection: connectionOf(name),
+        };
       }),
       category: t.category,
       categoryExists,
@@ -292,19 +295,16 @@ async function loadLookup(
       .select({ id: datasources.id, name: datasources.name })
       .from(datasources)
       .where(
-        inArray(
-          datasources.name,
-          [
-            ...new Set(
-              ts.flatMap((t) => {
-                const names = [t.datasource.name];
-                for (const q of t.queries) if (q.datasource !== null) names.push(q.datasource);
-                for (const p of t.params) if (p.datasource !== null) names.push(p.datasource);
-                return names;
-              }),
-            ),
-          ],
-        ),
+        inArray(datasources.name, [
+          ...new Set(
+            ts.flatMap((t) => {
+              const names = [t.datasource.name];
+              for (const q of t.queries) if (q.datasource !== null) names.push(q.datasource);
+              for (const p of t.params) if (p.datasource !== null) names.push(p.datasource);
+              return names;
+            }),
+          ),
+        ]),
       ),
     groupNames.length
       ? db
@@ -409,9 +409,7 @@ export async function applyImport(
   const lookup = await loadLookup(deps, manifest, actor);
   const plan = planImport(manifest, lookup, actor, locale);
 
-  const wantedDs = [
-    ...new Set(decisions.flatMap((d) => Object.values(d.datasourceMap ?? {}))),
-  ];
+  const wantedDs = [...new Set(decisions.flatMap((d) => Object.values(d.datasourceMap ?? {})))];
   const [dsRows, nameRows] = await Promise.all([
     wantedDs.length
       ? db.select({ id: datasources.id }).from(datasources).where(inArray(datasources.id, wantedDs))

@@ -245,7 +245,9 @@ describe('перенос шаблонов между средами', () => {
   });
 
   it('create и круговой перенос: манифест повторной выгрузки совпадает', async () => {
-    const r = await apply(b, adminB, zip, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const r = await apply(b, adminB, zip, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(r.statusCode).toBe(200);
     const res = r.json() as ImportResult;
     expect(res.templates).toEqual([{ index: 0, action: 'create', name, id: expect.any(String) }]);
@@ -276,7 +278,9 @@ describe('перенос шаблонов между средами', () => {
   });
 
   it('create при существующем имени — 409; copy — «(2)», затем «(3)»; skip', async () => {
-    const dup = await apply(b, adminB, zip, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const dup = await apply(b, adminB, zip, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(dup.statusCode).toBe(409);
     expect(dup.json().error.message).toBe(
       `шаблон «${name}» уже есть — повторите предпросмотр и выберите «обновить», «копия» или «пропустить»`,
@@ -284,7 +288,9 @@ describe('перенос шаблонов между средами', () => {
     // §44.4: тот же отказ на языке запроса (X-Locale).
     for (const locale of ['en', 'zh-CN'] as const) {
       const body = multipart(
-        { decisions: JSON.stringify([{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]) },
+        {
+          decisions: JSON.stringify([{ index: 0, action: 'create', datasourceMap: { Учёт: dsB } }]),
+        },
         { name: 'x.crt.zip', data: zip },
       );
       const r = await b.app.inject({
@@ -309,7 +315,9 @@ describe('перенос шаблонов между средами', () => {
     ]);
     expect(p.templates[0]!.categoryExists).toBe(true);
     for (const n of [2, 3]) {
-      const r = await apply(b, adminB, zip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+      const r = await apply(b, adminB, zip, [
+        { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+      ]);
       expect(r.statusCode).toBe(200);
       expect((r.json() as ImportResult).templates[0]!.name).toBe(`${name} (${n})`);
     }
@@ -348,7 +356,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: importedId,
         targetUpdatedAt: await stamp(zip, importedId),
       },
@@ -407,7 +415,7 @@ describe('перенос шаблонов между средами', () => {
         {
           index: 0,
           action: 'update',
-          datasourceMap: { 'Учёт': dsB },
+          datasourceMap: { Учёт: dsB },
           targetId: importedId,
           targetUpdatedAt: at,
         },
@@ -437,7 +445,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: importedId,
         targetUpdatedAt: await stamp(noCharts, importedId),
       },
@@ -459,7 +467,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: importedId,
         targetUpdatedAt: await stamp(zip, importedId),
       },
@@ -501,15 +509,15 @@ describe('перенос шаблонов между средами', () => {
       const beforeCats = (await b.deps.db.select().from(categories)).length;
 
       const r = await apply(b, adminB, multi, [
-        { index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } },
+        { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
         {
           index: 1,
           action: 'update',
-          datasourceMap: { 'Учёт': dsB },
+          datasourceMap: { Учёт: dsB },
           targetId: importedId,
           targetUpdatedAt: await stamp(multi, importedId, 1),
         },
-        { index: 2, action: 'create', datasourceMap: { 'Учёт': dsB } },
+        { index: 2, action: 'create', datasourceMap: { Учёт: dsB } },
       ]);
       expect(r.statusCode).toBe(500);
 
@@ -534,7 +542,7 @@ describe('перенос шаблонов между средами', () => {
     const beforeIds = await dbTemplateIds(b);
     for (const r of [
       await preview(b, adminB, bad),
-      await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]),
+      await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { Учёт: dsB } }]),
     ]) {
       expect(r.statusCode).toBe(400);
       expect(r.json().error.code).toBe('IMPORT_INVALID');
@@ -583,7 +591,7 @@ describe('перенос шаблонов между средами', () => {
       const beforeIds = await dbTemplateIds(b);
       for (const r of [
         await preview(b, adminB, bad),
-        await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]),
+        await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { Учёт: dsB } }]),
       ]) {
         expect(r.statusCode).toBe(400);
         expect(r.json().error.code).toBe('IMPORT_INVALID');
@@ -615,7 +623,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: older,
         targetUpdatedAt: at(older),
       },
@@ -635,7 +643,13 @@ describe('перенос шаблонов между средами', () => {
       .set({ name: `${n}!` })
       .where(eq(templates.id, newer));
     const renamed = await apply(b, adminB, z, [
-      { index: 0, action: 'update', datasourceMap: { 'Учёт': dsB }, targetId: newer, targetUpdatedAt: newerAt },
+      {
+        index: 0,
+        action: 'update',
+        datasourceMap: { Учёт: dsB },
+        targetId: newer,
+        targetUpdatedAt: newerAt,
+      },
     ]);
     expect(renamed.statusCode).toBe(409);
     expect(renamed.json().error.message).toMatch(/изменился после предпросмотра/);
@@ -646,11 +660,19 @@ describe('перенос шаблонов между средами', () => {
     });
     expect(del.statusCode).toBe(204);
     const deleted = await apply(b, adminB, z, [
-      { index: 0, action: 'update', datasourceMap: { 'Учёт': dsB }, targetId: newer, targetUpdatedAt: newerAt },
+      {
+        index: 0,
+        action: 'update',
+        datasourceMap: { Учёт: dsB },
+        targetId: newer,
+        targetUpdatedAt: newerAt,
+      },
     ]);
     expect(deleted.statusCode).toBe(409);
     // update без targetId — 400.
-    const noTarget = await apply(b, adminB, z, [{ index: 0, action: 'update', datasourceMap: { 'Учёт': dsB } }]);
+    const noTarget = await apply(b, adminB, z, [
+      { index: 0, action: 'update', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(noTarget.statusCode).toBe(400);
   });
 
@@ -658,7 +680,9 @@ describe('перенос шаблонов между средами', () => {
     const n = `Гонка ${randomUUID().slice(0, 4)}`;
     const z = await exportZip(a, adminA, [await richTemplate(n)]);
     const rs = await Promise.all(
-      [1, 2].map(() => apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }])),
+      [1, 2].map(() =>
+        apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { Учёт: dsB } }]),
+      ),
     );
     expect(rs.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect(await b.deps.db.select().from(templates).where(eq(templates.name, n))).toHaveLength(1);
@@ -676,7 +700,9 @@ describe('перенос шаблонов между средами', () => {
     );
     try {
       const before = await dbTemplateIds(b);
-      const r = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+      const r = await apply(b, adminB, z, [
+        { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+      ]);
       expect(r.statusCode).toBe(409);
       expect(r.json().error.code).toBe('CONFLICT');
       expect(await dbTemplateIds(b)).toEqual(before);
@@ -695,7 +721,9 @@ describe('перенос шаблонов между средами', () => {
   ])('шаблон изменён после предпросмотра (%s) — 409, без изменений', async (_, what) => {
     const n = `Правка ${randomUUID().slice(0, 4)}`;
     const z = await exportZip(a, adminA, [await richTemplate(n)]);
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     const id = (created.json() as ImportResult).templates[0]!.id!;
     const at = await stamp(z, id);
     const put = (url: string, payload: unknown) =>
@@ -732,7 +760,13 @@ describe('перенос шаблонов между средами', () => {
     }
     const [before] = await b.deps.db.select().from(templates).where(eq(templates.id, id));
     const r = await apply(b, adminB, z, [
-      { index: 0, action: 'update', datasourceMap: { 'Учёт': dsB }, targetId: id, targetUpdatedAt: at },
+      {
+        index: 0,
+        action: 'update',
+        datasourceMap: { Учёт: dsB },
+        targetId: id,
+        targetUpdatedAt: at,
+      },
     ]);
     expect(r.statusCode).toBe(409);
     expect(r.json().error.message).toBe(
@@ -745,7 +779,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: id,
         targetUpdatedAt: await stamp(z, id),
       },
@@ -813,7 +847,9 @@ describe('перенос шаблонов между средами', () => {
     expect(zz.file('templates/1/attachments/1.pdf')).not.toBeNull();
 
     // 2. Создание в среде B: те же настройки и приложения, файлы под новым id.
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(created.statusCode).toBe(200);
     const newId = (created.json() as ImportResult).templates[0]!.id!;
     const card = (
@@ -854,7 +890,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: newId,
         targetUpdatedAt: await stamp(z, newId),
       },
@@ -879,7 +915,9 @@ describe('перенос шаблонов между средами', () => {
     bad.file('manifest.json', JSON.stringify(bm));
     const badZip = await bad.generateAsync({ type: 'nodebuffer' });
     const beforeIds = await dbTemplateIds(b);
-    const r = await apply(b, adminB, badZip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+    const r = await apply(b, adminB, badZip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(r.statusCode).toBe(400);
     expect(r.json().error).toMatchObject({
       code: 'IMPORT_INVALID',
@@ -921,7 +959,9 @@ describe('перенос шаблонов между средами', () => {
     expect(p.templates[0]!.pdfPasswordSet).toBe(true);
 
     // Создание: без пароля, запреты на месте.
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     const newId = (created.json() as ImportResult).templates[0]!.id!;
     const row = async (id: string) =>
       (await b.deps.db.select().from(templates).where(eq(templates.id, id)))[0]!;
@@ -935,7 +975,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: newId,
         targetUpdatedAt: await stamp(z, newId),
       },
@@ -953,7 +993,7 @@ describe('перенос шаблонов между средами', () => {
       {
         index: 0,
         action: 'update',
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
         targetId: newId,
         targetUpdatedAt: await stamp(z2, newId),
       },
@@ -982,7 +1022,9 @@ describe('перенос шаблонов между средами', () => {
     const t0 = ((await manifestOf(z)).templates as Record<string, unknown>[])[0]!;
     expect(t0.pdfOptions).toMatchObject({ signature: { position: 'bottom-left' } });
 
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(created.statusCode).toBe(200);
     const newId = (created.json() as ImportResult).templates[0]!.id!;
     const card = (
@@ -996,7 +1038,9 @@ describe('перенос шаблонов между средами', () => {
     bm.templates[0]!.pdfPasswordSet = true;
     bad.file('manifest.json', JSON.stringify(bm));
     const badZip = await bad.generateAsync({ type: 'nodebuffer' });
-    const r = await apply(b, adminB, badZip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+    const r = await apply(b, adminB, badZip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(r.statusCode).toBe(400);
     expect(JSON.stringify(r.json())).toContain('pdfOptions.signature');
   });
@@ -1023,7 +1067,9 @@ describe('перенос шаблонов между средами', () => {
     expect(t0.pdfOptions).toMatchObject({
       signature: { position: 'bottom-center', method: 'gost' },
     });
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(created.statusCode).toBe(200);
     const newId = (created.json() as ImportResult).templates[0]!.id!;
     const card = (
@@ -1037,7 +1083,9 @@ describe('перенос шаблонов между средами', () => {
     bm.templates[0]!.pdfOptions.signature.method = 'x';
     bad.file('manifest.json', JSON.stringify(bm));
     const badZip = await bad.generateAsync({ type: 'nodebuffer' });
-    const r = await apply(b, adminB, badZip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+    const r = await apply(b, adminB, badZip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(r.statusCode).toBe(400);
     expect(r.json().error.code).toBe('IMPORT_INVALID');
   });
@@ -1058,7 +1106,9 @@ describe('перенос шаблонов между средами', () => {
     const localeOf = async (id: string) =>
       (await b.deps.db.select().from(templates).where(eq(templates.id, id)))[0]!.reportLocale;
 
-    const created = await apply(b, adminB, z, [{ index: 0, action: 'create', datasourceMap: { 'Учёт': dsB } }]);
+    const created = await apply(b, adminB, z, [
+      { index: 0, action: 'create', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(created.statusCode).toBe(200);
     const newId = (created.json() as ImportResult).templates[0]!.id!;
     expect(await localeOf(newId)).toBe('de');
@@ -1069,7 +1119,9 @@ describe('перенос шаблонов между средами', () => {
     delete om.templates[0]!.reportLocale;
     old.file('manifest.json', JSON.stringify(om));
     const oldZip = await old.generateAsync({ type: 'nodebuffer' });
-    const copy = await apply(b, adminB, oldZip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+    const copy = await apply(b, adminB, oldZip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(copy.statusCode).toBe(200);
     expect(await localeOf((copy.json() as ImportResult).templates[0]!.id!)).toBe('ru');
     const updated = await apply(b, adminB, oldZip, [
@@ -1078,7 +1130,7 @@ describe('перенос шаблонов между средами', () => {
         action: 'update',
         targetId: newId,
         targetUpdatedAt: await stamp(oldZip, newId),
-        datasourceMap: { 'Учёт': dsB },
+        datasourceMap: { Учёт: dsB },
       },
     ]);
     expect(updated.statusCode).toBe(200);
@@ -1089,7 +1141,9 @@ describe('перенос шаблонов между средами', () => {
     bm.templates[0]!.reportLocale = 'xx';
     bad.file('manifest.json', JSON.stringify(bm));
     const badZip = await bad.generateAsync({ type: 'nodebuffer' });
-    const r = await apply(b, adminB, badZip, [{ index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } }]);
+    const r = await apply(b, adminB, badZip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
     expect(r.statusCode).toBe(400);
     expect(r.json().error.code).toBe('IMPORT_INVALID');
   });
@@ -1104,7 +1158,7 @@ describe('перенос шаблонов между средами', () => {
       if (legacy) delete m.templates[0]!.reportLocale;
       zip.file('manifest.json', JSON.stringify(m));
       const r = await apply(b, adminB, await zip.generateAsync({ type: 'nodebuffer' }), [
-        { index: 0, action: 'copy', datasourceMap: { 'Учёт': dsB } },
+        { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
       ]);
       expect(r.statusCode).toBe(200);
       const id = (r.json() as ImportResult).templates[0]!.id!;

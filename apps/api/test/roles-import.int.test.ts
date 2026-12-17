@@ -88,7 +88,7 @@ async function groupIdsOf(id: string): Promise<string[]> {
 const decision = (over: Partial<ImportDecision> = {}): ImportDecision => ({
   index: 0,
   action: 'create',
-  datasourceMap: { 'Учёт': dsId },
+  datasourceMap: { Учёт: dsId },
   targetId: null,
   targetUpdatedAt: null,
   ...over,

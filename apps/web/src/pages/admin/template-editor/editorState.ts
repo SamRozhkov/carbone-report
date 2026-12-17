@@ -1,8 +1,4 @@
-import type {
-  ParamsInput,
-  TemplateAdminDetails,
-  TemplateParamDto,
-} from '@carbone-reports/shared';
+import type { ParamsInput, TemplateAdminDetails, TemplateParamDto } from '@carbone-reports/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { initialValues } from '../../../lib/params';
 import { useStoredState } from '../../../lib/storage';

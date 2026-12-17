@@ -183,7 +183,9 @@ describe('SettingsTab', () => {
   describe('блок «Редакторы»', () => {
     it('не рендерится без canManageEditors', async () => {
       const { calls } = mockApi([{ path: '/api/datasources/options', body: [] }]);
-      renderWithProviders(<SettingsTab datasources={datasources} template={{ ...t, canManageEditors: false }} />);
+      renderWithProviders(
+        <SettingsTab datasources={datasources} template={{ ...t, canManageEditors: false }} />,
+      );
       await screen.findByLabelText('Название шаблона');
       expect(screen.queryByRole('region', { name: 'Редакторы' })).not.toBeInTheDocument();
       expect(calls.some((c) => c.path.includes('/editors'))).toBe(false);
@@ -196,7 +198,9 @@ describe('SettingsTab', () => {
         { path: '/api/users/directory', body: [] },
         { path: '/api/templates/t1/editors', body: { ownerId: null, userIds: [] } },
       ]);
-      renderWithProviders(<SettingsTab datasources={datasources} template={{ ...t, canManageEditors: true }} />);
+      renderWithProviders(
+        <SettingsTab datasources={datasources} template={{ ...t, canManageEditors: true }} />,
+      );
       const b = within(await screen.findByRole('region', { name: 'Редакторы' }));
       expect(await b.findByText('не назначен')).toBeInTheDocument();
     });

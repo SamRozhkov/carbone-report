@@ -183,7 +183,9 @@ describe('TransferManifestLoose', () => {
     const current = manifest([
       tpl({
         extraDatasources: [{ name: 'warehouse' }],
-        queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' }],
+        queries: [
+          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' },
+        ],
       }),
     ]);
     expect(normalizeTransferManifest(TransferManifestLoose.parse(current))).toEqual(current);

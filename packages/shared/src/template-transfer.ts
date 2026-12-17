@@ -172,80 +172,82 @@ const transferTemplate = <QuerySchema extends z.ZodTypeAny, ParamSchema extends 
   querySchema: QuerySchema,
   paramSchema: ParamSchema,
 ) =>
-  z.strictObject({
-    name: z.string().trim().min(1, 'v:nameRequired').max(255),
-    description: z.string(),
-    fileExt: TemplateExt,
-    defaultOutput: OutputFormat,
-    public: z.boolean(),
-    /** Имя категории; `null` — без категории. */
-    category: z.string().trim().min(1).max(100).nullable(),
-    /** Имена групп доступа. */
-    groups: z.array(z.string().trim().min(1).max(100)).max(1000),
-    datasource: TransferDatasource,
-    /** Прочие задействованные подключения (кроме подключения шаблона), в порядке первого появления. */
-    extraDatasources: z.array(TransferExtraDatasource).optional(),
-    queries: z.array(querySchema).max(1000),
-    params: z.array(paramSchema).max(1000),
-    charts: z.array(TransferChart).max(MAX_TEMPLATE_CHARTS).optional(),
-    pdfOptions: PdfOptions.optional(),
-    /** В исходной среде был пароль PDF (§37.4); сам пароль не переносится. Без пароля ключа нет. */
-    pdfPasswordSet: z.boolean().optional(),
-    /** Язык отчёта (§45.1); нет поля (выгрузки до 2.14.0) — при загрузке 'ru'. */
-    reportLocale: zodReportLocale.optional(),
-    attachments: z.array(TransferAttachment).max(MAX_PDF_ATTACHMENTS).optional(),
-    /** Путь файла шаблона в архиве. */
-    file: z.string().min(1).max(200),
-    /** sha256 файла шаблона, hex в нижнем регистре. */
-    sha256: z.string().regex(/^[0-9a-f]{64}$/, 'v:transfer.sha256'),
-  })
-  .superRefine((raw, ctx) => {
-    // Дженерики zod отдают output как unknown; строгая и loose-схемы обе совместимы с TemplateChecks.
-    const t = raw as unknown as TemplateChecks;
-    const issue = (
-      path: (string | number)[],
-      message: string,
-      params?: Record<string, string | number>,
-    ) => ctx.addIssue({ code: 'custom', path, message, params });
-    if (!outputFormatsFor(t.fileExt).includes(t.defaultOutput))
-      issue(['defaultOutput'], 'v:transfer.formatUnavailable', {
-        format: t.defaultOutput,
-        ext: t.fileExt,
+  z
+    .strictObject({
+      name: z.string().trim().min(1, 'v:nameRequired').max(255),
+      description: z.string(),
+      fileExt: TemplateExt,
+      defaultOutput: OutputFormat,
+      public: z.boolean(),
+      /** Имя категории; `null` — без категории. */
+      category: z.string().trim().min(1).max(100).nullable(),
+      /** Имена групп доступа. */
+      groups: z.array(z.string().trim().min(1).max(100)).max(1000),
+      datasource: TransferDatasource,
+      /** Прочие задействованные подключения (кроме подключения шаблона), в порядке первого появления. */
+      extraDatasources: z.array(TransferExtraDatasource).optional(),
+      queries: z.array(querySchema).max(1000),
+      params: z.array(paramSchema).max(1000),
+      charts: z.array(TransferChart).max(MAX_TEMPLATE_CHARTS).optional(),
+      pdfOptions: PdfOptions.optional(),
+      /** В исходной среде был пароль PDF (§37.4); сам пароль не переносится. Без пароля ключа нет. */
+      pdfPasswordSet: z.boolean().optional(),
+      /** Язык отчёта (§45.1); нет поля (выгрузки до 2.14.0) — при загрузке 'ru'. */
+      reportLocale: zodReportLocale.optional(),
+      attachments: z.array(TransferAttachment).max(MAX_PDF_ATTACHMENTS).optional(),
+      /** Путь файла шаблона в архиве. */
+      file: z.string().min(1).max(200),
+      /** sha256 файла шаблона, hex в нижнем регистре. */
+      sha256: z.string().regex(/^[0-9a-f]{64}$/, 'v:transfer.sha256'),
+    })
+    .superRefine((raw, ctx) => {
+      // Дженерики zod отдают output как unknown; строгая и loose-схемы обе совместимы с TemplateChecks.
+      const t = raw as unknown as TemplateChecks;
+      const issue = (
+        path: (string | number)[],
+        message: string,
+        params?: Record<string, string | number>,
+      ) => ctx.addIssue({ code: 'custom', path, message, params });
+      if (!outputFormatsFor(t.fileExt).includes(t.defaultOutput))
+        issue(['defaultOutput'], 'v:transfer.formatUnavailable', {
+          format: t.defaultOutput,
+          ext: t.fileExt,
+        });
+      if (!t.file.endsWith(`/template.${t.fileExt}`))
+        issue(['file'], 'v:transfer.fileExt', { ext: t.fileExt });
+      const dupGroup = uniqueBy(t.groups, (g) => g.toLowerCase());
+      if (dupGroup !== null) issue(['groups'], 'v:transfer.groupDuplicate', { name: dupGroup });
+      const dupKey = uniqueBy(t.queries, (q) => q.key);
+      if (dupKey !== null) issue(['queries'], 'v:transfer.queryDuplicate', { key: dupKey });
+      const dupParam = uniqueBy(t.params, (p) => p.name);
+      if (dupParam !== null) issue(['params'], 'v:transfer.paramDuplicate', { name: dupParam });
+      const charts = t.charts ?? [];
+      const dupChart = uniqueBy(charts, (c) => c.key);
+      if (dupChart !== null) issue(['charts'], 'v:transfer.chartDuplicate', { key: dupChart });
+      charts.forEach((c, i) => {
+        const q = t.queries.find((x) => x.key === c.config.query);
+        if (!q)
+          issue(['charts', i, 'config', 'query'], 'v:transfer.chartNoQuery', {
+            query: c.config.query,
+          });
+        else if (q.mode !== 'list')
+          issue(['charts', i, 'config', 'query'], 'v:transfer.chartQueryList', {
+            query: c.config.query,
+          });
       });
-    if (!t.file.endsWith(`/template.${t.fileExt}`))
-      issue(['file'], 'v:transfer.fileExt', { ext: t.fileExt });
-    const dupGroup = uniqueBy(t.groups, (g) => g.toLowerCase());
-    if (dupGroup !== null) issue(['groups'], 'v:transfer.groupDuplicate', { name: dupGroup });
-    const dupKey = uniqueBy(t.queries, (q) => q.key);
-    if (dupKey !== null) issue(['queries'], 'v:transfer.queryDuplicate', { key: dupKey });
-    const dupParam = uniqueBy(t.params, (p) => p.name);
-    if (dupParam !== null) issue(['params'], 'v:transfer.paramDuplicate', { name: dupParam });
-    const charts = t.charts ?? [];
-    const dupChart = uniqueBy(charts, (c) => c.key);
-    if (dupChart !== null) issue(['charts'], 'v:transfer.chartDuplicate', { key: dupChart });
-    charts.forEach((c, i) => {
-      const q = t.queries.find((x) => x.key === c.config.query);
-      if (!q)
-        issue(['charts', i, 'config', 'query'], 'v:transfer.chartNoQuery', {
-          query: c.config.query,
+      if (charts.length > 0 && t.queries.some((q) => q.key === 'charts'))
+        issue(['queries'], 'v:chart.chartsKeyTaken');
+      if (t.pdfOptions?.pdfa) {
+        (t.attachments ?? []).forEach((a, i) => {
+          if (!a.pdfa)
+            issue(['attachments', i, 'pdfa'], 'v:pdf.attachmentNotPdfa', { name: a.name });
         });
-      else if (q.mode !== 'list')
-        issue(['charts', i, 'config', 'query'], 'v:transfer.chartQueryList', {
-          query: c.config.query,
-        });
+      }
+      if (t.pdfOptions?.pdfa && hasPdfProtection(t.pdfOptions, t.pdfPasswordSet ?? false))
+        issue(['pdfOptions', 'pdfa'], PDF_PROTECTION_PDFA_MESSAGE);
+      if (t.pdfOptions?.signature && hasPdfProtection(t.pdfOptions, t.pdfPasswordSet ?? false))
+        issue(['pdfOptions', 'signature'], PDF_SIGNATURE_PROTECTION_MESSAGE);
     });
-    if (charts.length > 0 && t.queries.some((q) => q.key === 'charts'))
-      issue(['queries'], 'v:chart.chartsKeyTaken');
-    if (t.pdfOptions?.pdfa) {
-      (t.attachments ?? []).forEach((a, i) => {
-        if (!a.pdfa) issue(['attachments', i, 'pdfa'], 'v:pdf.attachmentNotPdfa', { name: a.name });
-      });
-    }
-    if (t.pdfOptions?.pdfa && hasPdfProtection(t.pdfOptions, t.pdfPasswordSet ?? false))
-      issue(['pdfOptions', 'pdfa'], PDF_PROTECTION_PDFA_MESSAGE);
-    if (t.pdfOptions?.signature && hasPdfProtection(t.pdfOptions, t.pdfPasswordSet ?? false))
-      issue(['pdfOptions', 'signature'], PDF_SIGNATURE_PROTECTION_MESSAGE);
-  });
 export const TransferTemplate = transferTemplate(TransferQuery, TransferParam);
 export type TransferTemplate = z.infer<typeof TransferTemplate>;
 const TransferTemplateLoose = transferTemplate(TransferQueryLoose, TransferParamLoose);
@@ -254,46 +256,47 @@ const transferManifest = <VersionSchema extends z.ZodTypeAny, TemplateSchema ext
   versionSchema: VersionSchema,
   templateSchema: TemplateSchema,
 ) =>
-  z.strictObject({
-    format: z.literal(TRANSFER_FORMAT),
-    formatVersion: versionSchema,
-    appVersion: z.string(),
-    /** ISO-8601, UTC. */
-    exportedAt: z.iso.datetime(),
-    templates: z.array(templateSchema).min(1).max(MAX_TRANSFER_TEMPLATES),
-  })
-  .superRefine((raw, ctx) => {
-    // См. transferTemplate: дженерики отдают unknown, обе схемы совместимы с TemplateChecks.
-    const m = raw as unknown as { templates: TemplateChecks[] };
-    const dupName = m.templates.findIndex(
-      (t, i) => m.templates.findIndex((o) => o.name.toLowerCase() === t.name.toLowerCase()) !== i,
-    );
-    if (dupName >= 0)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['templates', dupName, 'name'],
-        message: 'v:transfer.nameDuplicate',
-        params: { name: m.templates[dupName]!.name },
-      });
-    m.templates.forEach((t, i) => {
-      if (t.file !== transferFilePath(i, t.fileExt))
+  z
+    .strictObject({
+      format: z.literal(TRANSFER_FORMAT),
+      formatVersion: versionSchema,
+      appVersion: z.string(),
+      /** ISO-8601, UTC. */
+      exportedAt: z.iso.datetime(),
+      templates: z.array(templateSchema).min(1).max(MAX_TRANSFER_TEMPLATES),
+    })
+    .superRefine((raw, ctx) => {
+      // См. transferTemplate: дженерики отдают unknown, обе схемы совместимы с TemplateChecks.
+      const m = raw as unknown as { templates: TemplateChecks[] };
+      const dupName = m.templates.findIndex(
+        (t, i) => m.templates.findIndex((o) => o.name.toLowerCase() === t.name.toLowerCase()) !== i,
+      );
+      if (dupName >= 0)
         ctx.addIssue({
           code: 'custom',
-          path: ['templates', i, 'file'],
-          message: 'v:transfer.pathExpected',
-          params: { path: transferFilePath(i, t.fileExt) },
+          path: ['templates', dupName, 'name'],
+          message: 'v:transfer.nameDuplicate',
+          params: { name: m.templates[dupName]!.name },
         });
-      (t.attachments ?? []).forEach((a, n) => {
-        if (a.file !== transferAttachmentPath(i, n))
+      m.templates.forEach((t, i) => {
+        if (t.file !== transferFilePath(i, t.fileExt))
           ctx.addIssue({
             code: 'custom',
-            path: ['templates', i, 'attachments', n, 'file'],
+            path: ['templates', i, 'file'],
             message: 'v:transfer.pathExpected',
-            params: { path: transferAttachmentPath(i, n) },
+            params: { path: transferFilePath(i, t.fileExt) },
           });
+        (t.attachments ?? []).forEach((a, n) => {
+          if (a.file !== transferAttachmentPath(i, n))
+            ctx.addIssue({
+              code: 'custom',
+              path: ['templates', i, 'attachments', n, 'file'],
+              message: 'v:transfer.pathExpected',
+              params: { path: transferAttachmentPath(i, n) },
+            });
+        });
       });
     });
-  });
 export const TransferManifest = transferManifest(
   z.literal(TRANSFER_FORMAT_VERSION),
   TransferTemplate,

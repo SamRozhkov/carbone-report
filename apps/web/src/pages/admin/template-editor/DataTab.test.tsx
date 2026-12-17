@@ -146,7 +146,12 @@ describe('DataTab', () => {
     await waitFor(() => expect(attempt).toBe(2));
     expect(calls.at(-1)!.body).toEqual([
       { key: 'firm', mode: 'single', sql: 'select 2', datasourceId: 'd1' },
-      { key: 'orders', mode: 'list', sql: 'select id from orders limit :limit', datasourceId: 'd2' },
+      {
+        key: 'orders',
+        mode: 'list',
+        sql: 'select id from orders limit :limit',
+        datasourceId: 'd2',
+      },
     ]);
   });
 

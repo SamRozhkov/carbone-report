@@ -207,8 +207,7 @@ export function ParamsTab({
   const testParams = pickParams(template.params, testValues);
   const strip = (ds: Draft[]) => JSON.stringify(ds.map(({ id: _id, ...rest }) => rest));
   const dirty =
-    strip(drafts) !==
-    strip(baseline.params.map((p) => toDraft(p, 0, baseline.datasourceId)));
+    strip(drafts) !== strip(baseline.params.map((p) => toDraft(p, 0, baseline.datasourceId)));
   const reseed = (tpl: TemplateAdminDetails) => {
     setBaseline(tpl);
     setDrafts(makeDrafts(tpl));
@@ -384,10 +383,7 @@ export function ParamsTab({
               )}
               {d.type === 'query' && (
                 <div className="cr-stack">
-                  <Field
-                    label={t('editor:params.datasource')}
-                    error={errorFor(i, 'datasourceId')}
-                  >
+                  <Field label={t('editor:params.datasource')} error={errorFor(i, 'datasourceId')}>
                     <Select
                       aria-label={t('editor:params.datasourceAria', { n })}
                       value={[d.datasourceId]}

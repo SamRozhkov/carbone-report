@@ -331,7 +331,9 @@ describe('ParamsTab', () => {
         handler: ({ body }) => ({ body: { ...withQuery, params: body } }),
       },
     ]);
-    const { queryClient } = renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
+    const { queryClient } = renderWithProviders(
+      <ParamsTab datasources={datasources} template={withQuery} />,
+    );
     const key = ['param-options', 't1', 'city', { from: '2026-01-01' }];
     queryClient.setQueryData(key, { options: [{ value: 1, label: 'Старый' }] });
     queryClient.setQueryData(['param-options', 't2', 'city', {}], { options: [] });

@@ -11,7 +11,7 @@ import type {
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFastify, type App, type AppDeps } from '../../../app';
-import { datasources, templateQueries, templates, users } from '../../../db/schema';
+import { datasources, templateParams, templateQueries, templates, users } from '../../../db/schema';
 import { AppError, registerErrorHandler } from '../../../lib/errors';
 import { makeGuards } from '../../auth/guards';
 import { sessionCookieName, signSession } from '../../auth/session';
@@ -928,16 +928,20 @@ describe('applyImport', () => {
       { name: m.templates[0]!.file, data: DOC },
     ]);
 
-  it('архив v1: запрос получает datasourceId подключения шаблона', async () => {
+  it('архив v1: запрос и SQL-параметр получают datasourceId подключения шаблона', async () => {
     const m = manifestFor([DOC]);
     m.templates[0]!.queries = [
       { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null },
     ];
+    m.templates[0]!.params = [
+      param({ name: 'city', type: 'query', sql: 'select 1', datasource: null }),
+    ];
     const { datasource: _, ...legacyQuery } = m.templates[0]!.queries[0]!;
+    const { datasource: __, ...legacyParam } = m.templates[0]!.params[0]!;
     const legacy = {
       ...m,
       formatVersion: 1,
-      templates: [{ ...m.templates[0]!, queries: [legacyQuery] }],
+      templates: [{ ...m.templates[0]!, queries: [legacyQuery], params: [legacyParam] }],
     };
     const { deps, inserted } = fakeImportDb();
     await applyImport(
@@ -948,6 +952,9 @@ describe('applyImport', () => {
     );
     expect(inserted(templateQueries)).toEqual([
       expect.objectContaining({ key: 'rows', datasourceId: SRC }),
+    ]);
+    expect(inserted(templateParams)).toEqual([
+      expect.objectContaining({ name: 'city', datasourceId: SRC }),
     ]);
   });
 

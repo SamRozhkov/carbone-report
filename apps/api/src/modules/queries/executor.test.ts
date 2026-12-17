@@ -209,6 +209,32 @@ describe('глобальная группировка по подключени�
     expect(b.queries).toEqual(['select 2 as y']);
   });
 
+  it('runQueries: отказ промежуточного источника останавливает цепочку и освобождает предыдущее соединение', async () => {
+    const a = fakeSource(() => [{ value: 'a' }]);
+    const c = fakeSource(() => [{ value: 'c' }]);
+    const sources: SourceResolver = {
+      get: vi.fn(async (id: string) => {
+        if (id === 'B') {
+          throw new AppError('DATASOURCE_UNAVAILABLE', 503, { key: 'datasource.unavailable' });
+        }
+        return (id === 'A' ? a : c).sources.get(id);
+      }),
+    };
+
+    await expect(
+      runQueries(
+        sources,
+        [q('a', 'A', 'select 1'), q('b', 'B', 'select 2'), q('c', 'C', 'select 3')],
+        {},
+        limits,
+      ),
+    ).rejects.toMatchObject({ code: 'DATASOURCE_UNAVAILABLE' });
+
+    expect(sources.get).not.toHaveBeenCalledWith('C');
+    expect(a.rollbacks).toEqual(['ROLLBACK']);
+    expect(a.release).toHaveBeenCalledTimes(1);
+  });
+
   it('runQueries: резолвер запрашивается один раз на уникальный источник', async () => {
     const a = fakeSource(() => [{ v: 'a' }]);
     const b = fakeSource(() => [{ v: 'b' }]);

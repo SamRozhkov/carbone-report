@@ -365,6 +365,8 @@
     "fileNotReplaced": "Datei nicht ersetzt",
     "nameAria": "Name der Vorlage",
     "datasource": "Datenquelle",
+    "datasourceDefault": "Standard-Datenquelle",
+    "datasourceDefaultHint": "Wird für neue Abfragen und SQL-Listen verwendet. Bestehende Abfragen und Parameter werden nicht geändert.",
     "defaultOutput": "Standardformat",
     "reportLocale": "Berichtssprache",
     "reportLocaleUser": "Wie beim Benutzer",

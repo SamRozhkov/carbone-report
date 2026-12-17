@@ -369,6 +369,8 @@
     "fileNotReplaced": "Файл не заменён",
     "nameAria": "Название шаблона",
     "datasource": "Источник данных",
+    "datasourceDefault": "Подключение по умолчанию",
+    "datasourceDefaultHint": "Применяется к новым запросам и SQL-спискам. Существующие запросы и параметры не изменяются.",
     "defaultOutput": "Формат по умолчанию",
     "reportLocale": "Язык отчёта",
     "reportLocaleUser": "Как у пользователя",

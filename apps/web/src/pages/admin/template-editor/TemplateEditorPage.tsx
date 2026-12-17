@@ -197,7 +197,12 @@ export function TemplateEditorPage() {
         {tab === 'params' && <ParamsTab template={tpl} datasources={tabProps.datasources} />}
         {tab === 'preview' && <PreviewTab {...tabProps} />}
         {tab === 'settings' && (
-          <SettingsTab template={tpl} holder={documentVisited ? lock.holder : undefined} />
+          <SettingsTab
+            template={tpl}
+            datasources={tabProps.datasources}
+            datasourcesError={datasources.error}
+            holder={documentVisited ? lock.holder : undefined}
+          />
         )}
       </div>
     </>

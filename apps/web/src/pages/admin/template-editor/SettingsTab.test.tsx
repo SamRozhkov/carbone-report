@@ -10,8 +10,20 @@ import { SettingsTab } from './SettingsTab';
 import { adminTemplate } from '../../../test/fixtures';
 
 const t = adminTemplate as TemplateAdminDetails;
+const datasources = [{ id: 'd1', name: 'Склад' }];
 
 describe('SettingsTab', () => {
+  it('SettingsTab: подпись «подключение по умолчанию» с пояснением', async () => {
+    mockApi([{ path: '/api/datasources/options', body: [] }]);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
+    expect(await screen.findByText('Подключение по умолчанию')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Применяется к новым запросам и SQL-спискам. Существующие запросы и параметры не изменяются.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('сохраняет название и описание', async () => {
     const { calls } = mockApi([
       {
@@ -36,7 +48,7 @@ describe('SettingsTab', () => {
         handler: ({ body }) => ({ body: { ...t, ...(body as object) } }),
       },
     ]);
-    renderWithProviders(<SettingsTab template={t} />);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
     const name = await screen.findByLabelText('Название шаблона');
     await userEvent.clear(name);
     await userEvent.type(name, 'Счёт-фактура');
@@ -59,7 +71,7 @@ describe('SettingsTab', () => {
         handler: ({ body }) => ({ body: { ...t, ...(body as object) } }),
       },
     ]);
-    renderWithProviders(<SettingsTab template={t} />);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
     const combo = await screen.findByRole('combobox', { name: 'Язык отчёта' });
     expect(combo).toHaveTextContent(LOCALE_NAMES.ru);
     expect(
@@ -84,7 +96,7 @@ describe('SettingsTab', () => {
       { path: '/api/datasources/options', body: [] },
       { method: 'PUT', path: '/api/templates/t1/file', body: { ...t, version: 4 } },
     ]);
-    renderWithProviders(<SettingsTab template={t} />);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
     await userEvent.upload(
       await screen.findByLabelText('Новый файл шаблона'),
       new File(['PK'], 'new.docx'),
@@ -102,7 +114,7 @@ describe('SettingsTab', () => {
       { path: '/api/datasources/options', body: [] },
       { method: 'PUT', path: '/api/templates/t1/file', body: { ...t, version: 4 } },
     ]);
-    renderWithProviders(<SettingsTab template={t} holder={holder} />);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} holder={holder} />);
     await userEvent.upload(
       await screen.findByLabelText('Новый файл шаблона'),
       new File(['PK'], 'new.docx'),
@@ -121,7 +133,7 @@ describe('SettingsTab', () => {
       return (
         <>
           <button onClick={() => setTpl(next)}>refresh</button>
-          <SettingsTab template={tpl} />
+          <SettingsTab datasources={datasources} template={tpl} />
         </>
       );
     }
@@ -134,7 +146,7 @@ describe('SettingsTab', () => {
 
   it('без изменений сохранить нельзя; «Отменить» возвращает сохранённое состояние', async () => {
     mockApi([{ path: '/api/datasources/options', body: [] }]);
-    renderWithProviders(<SettingsTab template={t} />);
+    renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
     const name = await screen.findByLabelText('Название шаблона');
     const save = () => screen.getByRole('button', { name: 'Сохранить настройки' });
     expect(save()).toBeDisabled();
@@ -156,7 +168,7 @@ describe('SettingsTab', () => {
       return (
         <>
           <button onClick={() => setTpl(next)}>refresh</button>
-          <SettingsTab template={tpl} />
+          <SettingsTab datasources={datasources} template={tpl} />
         </>
       );
     }
@@ -171,7 +183,7 @@ describe('SettingsTab', () => {
   describe('блок «Редакторы»', () => {
     it('не рендерится без canManageEditors', async () => {
       const { calls } = mockApi([{ path: '/api/datasources/options', body: [] }]);
-      renderWithProviders(<SettingsTab template={{ ...t, canManageEditors: false }} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={{ ...t, canManageEditors: false }} />);
       await screen.findByLabelText('Название шаблона');
       expect(screen.queryByRole('region', { name: 'Редакторы' })).not.toBeInTheDocument();
       expect(calls.some((c) => c.path.includes('/editors'))).toBe(false);
@@ -184,7 +196,7 @@ describe('SettingsTab', () => {
         { path: '/api/users/directory', body: [] },
         { path: '/api/templates/t1/editors', body: { ownerId: null, userIds: [] } },
       ]);
-      renderWithProviders(<SettingsTab template={{ ...t, canManageEditors: true }} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={{ ...t, canManageEditors: true }} />);
       const b = within(await screen.findByRole('region', { name: 'Редакторы' }));
       expect(await b.findByText('не назначен')).toBeInTheDocument();
     });
@@ -224,7 +236,7 @@ describe('SettingsTab', () => {
 
     it('закрытый шаблон без групп: предупреждение; выбор группы убирает его и сохраняется', async () => {
       const { calls } = mockApi(routes({ public: false, categoryId: null, groupIds: [] }));
-      renderWithProviders(<SettingsTab template={t} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
       const s = await section();
       expect(await s.findByText(WARNING)).toBeInTheDocument();
       expect(s.getByRole('group', { name: 'Группы' })).toBeInTheDocument();
@@ -242,7 +254,7 @@ describe('SettingsTab', () => {
 
     it('флажок «Доступно всем» убирает предупреждение', async () => {
       mockApi(routes({ public: false, categoryId: null, groupIds: [] }));
-      renderWithProviders(<SettingsTab template={t} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
       const s = await section();
       await s.findByText(WARNING);
       expect(s.getByRole('group', { name: 'Видимость' })).toBeInTheDocument();
@@ -252,7 +264,7 @@ describe('SettingsTab', () => {
 
     it('категория с группами или «доступно всем» открывает шаблон, пустая — нет', async () => {
       const { calls } = mockApi(routes({ public: false, categoryId: 'c1', groupIds: [] }));
-      renderWithProviders(<SettingsTab template={t} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
       const s = await section();
       const combo = await s.findByRole('combobox', { name: 'Категория' });
       await waitFor(() => expect(combo).toHaveTextContent('Финансы'));
@@ -283,16 +295,18 @@ describe('SettingsTab', () => {
 
     it('доступный шаблон: предупреждения нет, поля заполнены', async () => {
       mockApi(routes({ public: true, categoryId: null, groupIds: ['g1'] }));
-      renderWithProviders(<SettingsTab template={t} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
       const s = await section();
       await waitFor(() => expect(s.getByRole('checkbox', { name: 'Доступно всем' })).toBeChecked());
-      expect(s.getByRole('combobox', { name: 'Группы' })).toHaveTextContent('Бухгалтерия');
+      await waitFor(() =>
+        expect(s.getByRole('combobox', { name: 'Группы' })).toHaveTextContent('Бухгалтерия'),
+      );
       expect(s.queryByText(WARNING)).not.toBeInTheDocument();
     });
 
     it('«Отменить» возвращает сохранённый доступ; без изменений сохранить нельзя', async () => {
       const { calls } = mockApi(routes({ public: false, categoryId: null, groupIds: [] }));
-      renderWithProviders(<SettingsTab template={t} />);
+      renderWithProviders(<SettingsTab datasources={datasources} template={t} />);
       const s = await section();
       await s.findByText(WARNING);
       expect(s.getByRole('button', { name: 'Сохранить доступ' })).toBeDisabled();

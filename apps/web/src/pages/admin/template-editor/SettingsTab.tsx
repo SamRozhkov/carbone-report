@@ -1,4 +1,9 @@
-import type { OutputFormat, TemplateAccess, TemplateAdminDetails } from '@carbone-reports/shared';
+import type {
+  DatasourceOption,
+  OutputFormat,
+  TemplateAccess,
+  TemplateAdminDetails,
+} from '@carbone-reports/shared';
 import { LOCALE_NAMES, REPORT_LOCALES, type ReportLocale } from '@carbone-reports/shared/i18n';
 import { Button, Loader, Select, Text, TextArea, TextInput, useToaster } from '@gravity-ui/uikit';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,19 +22,19 @@ const SHOWN = ['name', 'description', 'datasourceId', 'defaultOutput', 'reportLo
 
 export function SettingsTab({
   template,
+  datasources,
+  datasourcesError,
   holder,
 }: {
   template: TemplateAdminDetails;
+  datasources: DatasourceOption[];
+  datasourcesError?: Error | null;
   /** Номер вкладки «Документ» этой страницы: собственная блокировка замене файла не мешает (§38.2). */
   holder?: string;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
-  const datasources = useQuery({
-    queryKey: ['datasources', 'options'],
-    queryFn: api.datasources.options,
-  });
   const pick = (tpl: TemplateAdminDetails) => ({
     name: tpl.name,
     description: tpl.description,
@@ -114,11 +119,16 @@ export function SettingsTab({
       <Field label={t('admin:field.description')} error={errors.description}>
         <TextArea value={description} onUpdate={setDescription} minRows={2} />
       </Field>
-      <Field label={t('editor:settings.datasource')} error={errors.datasourceId}>
+      <Field
+        label={t('editor:settings.datasourceDefault')}
+        hint={t('editor:settings.datasourceDefaultHint')}
+        error={errors.datasourceId}
+      >
         <Select
+          aria-label={t('editor:settings.datasourceDefault')}
           value={[datasourceId]}
           onUpdate={([v]) => v && setDatasourceId(v)}
-          options={(datasources.data ?? []).map((d) => ({ value: d.id, content: d.name }))}
+          options={datasources.map((d) => ({ value: d.id, content: d.name }))}
           width="max"
         />
       </Field>
@@ -146,8 +156,8 @@ export function SettingsTab({
           aria-label={t('editor:settings.reportLocale')}
         />
       </Field>
-      {datasources.error && (
-        <ErrorAlert error={datasources.error} title={t('editor:settings.datasourcesLoadFailed')} />
+      {datasourcesError && (
+        <ErrorAlert error={datasourcesError} title={t('editor:settings.datasourcesLoadFailed')} />
       )}
       {dirty && stale && <Text color="warning">{t('editor:draft.stale')}</Text>}
       <GeneralError error={save.error} errors={errors} shown={SHOWN} />

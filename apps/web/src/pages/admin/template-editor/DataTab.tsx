@@ -1,4 +1,5 @@
 import type {
+  DatasourceOption,
   QueryMode,
   RunQueryResult,
   TemplateAdminDetails,
@@ -50,7 +51,12 @@ const strip = (ds: TemplateQuery[]) =>
     ds.map((q) => ({ key: q.key, mode: q.mode, sql: q.sql, datasourceId: q.datasourceId })),
   );
 
-export function DataTab({ template, datasources, testParams, onTestParams }: TabProps) {
+export function DataTab({
+  template,
+  datasources,
+  testParams,
+  onTestParams,
+}: TabProps & { datasources: DatasourceOption[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();

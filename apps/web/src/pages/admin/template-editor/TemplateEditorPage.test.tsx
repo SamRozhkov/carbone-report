@@ -143,6 +143,7 @@ describe('TemplateEditorPage', () => {
       ).toHaveLength(2),
     );
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
+    expect(calls.filter((c) => c.path === '/api/datasources/options')).toHaveLength(1);
   });
 
   it('страница открыта на «Настройках»: блокировка не берётся, замена файла без holder', async () => {

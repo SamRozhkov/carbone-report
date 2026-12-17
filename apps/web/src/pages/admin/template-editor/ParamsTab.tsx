@@ -5,6 +5,7 @@ import type {
   ParamValue,
   TemplateAdminDetails,
   TemplateParam,
+  TemplateParamDto,
 } from '@carbone-reports/shared';
 import { sqlCompareRefs } from '@carbone-reports/shared';
 import { ArrowDown, ArrowUp, Plus, TrashBin } from '@gravity-ui/icons';
@@ -76,7 +77,7 @@ export function anyHints(sql: string, drafts: Draft[]): string[] {
 
 const CHECK_SHOWN = 20;
 
-const toDraft = (p: TemplateParam, id: number, defaultDatasourceId: string): Draft => ({
+const toDraft = (p: TemplateParamDto, id: number, defaultDatasourceId: string): Draft => ({
   id,
   name: p.name,
   label: p.label,

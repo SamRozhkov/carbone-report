@@ -193,6 +193,7 @@ export function ChartsTab({ template, testParams }: TabProps) {
       if (!q) throw new Error(t('editor:charts.noQuery', { key }));
       return api.templates.runQuery(template.id, {
         sql: q.sql,
+        datasourceId: q.datasourceId,
         params: pickParams(template.params, testParams),
       });
     },

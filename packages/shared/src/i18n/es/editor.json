@@ -367,6 +367,8 @@
     "fileNotReplaced": "Archivo no sustituido",
     "nameAria": "Nombre de la plantilla",
     "datasource": "Origen de datos",
+    "datasourceDefault": "Origen de datos predeterminado",
+    "datasourceDefaultHint": "Se usa para nuevas consultas y listas SQL. Las consultas y los parámetros existentes no se modifican.",
     "defaultOutput": "Formato predeterminado",
     "reportLocale": "Idioma del informe",
     "reportLocaleUser": "El del usuario",

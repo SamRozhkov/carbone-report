@@ -363,6 +363,8 @@
     "fileNotReplaced": "文件未替换",
     "nameAria": "模板名称",
     "datasource": "数据源",
+    "datasourceDefault": "默认数据源",
+    "datasourceDefaultHint": "用于新查询和 SQL 列表。现有查询和参数不会更改。",
     "defaultOutput": "默认格式",
     "reportLocale": "报表语言",
     "reportLocaleUser": "与用户相同",

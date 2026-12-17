@@ -367,6 +367,8 @@
     "fileNotReplaced": "Arquivo não substituído",
     "nameAria": "Nome do modelo",
     "datasource": "Fonte de dados",
+    "datasourceDefault": "Fonte de dados padrão",
+    "datasourceDefaultHint": "Usada para novas consultas e listas SQL. As consultas e os parâmetros existentes não são alterados.",
     "defaultOutput": "Formato padrão",
     "reportLocale": "Idioma do relatório",
     "reportLocaleUser": "O do usuário",

@@ -367,6 +367,8 @@
     "fileNotReplaced": "Fichier non remplacé",
     "nameAria": "Nom du modèle",
     "datasource": "Source de données",
+    "datasourceDefault": "Source de données par défaut",
+    "datasourceDefaultHint": "Utilisée pour les nouvelles requêtes et listes SQL. Les requêtes et paramètres existants ne sont pas modifiés.",
     "defaultOutput": "Format par défaut",
     "reportLocale": "Langue du rapport",
     "reportLocaleUser": "Celle de l’utilisateur",

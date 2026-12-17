@@ -1,8 +1,7 @@
 import type {
-  DatasourceOption,
   ParamsInput,
   TemplateAdminDetails,
-  TemplateParam,
+  TemplateParamDto,
 } from '@carbone-reports/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { initialValues } from '../../../lib/params';
@@ -18,7 +17,7 @@ export function applyTemplate(queryClient: QueryClient, t: TemplateAdminDetails)
 
 export function useTestParams(
   templateId: string,
-  params: TemplateParam[],
+  params: TemplateParamDto[],
 ): [ParamsInput, (v: ParamsInput) => void] {
   const [stored, setStored] = useStoredState<ParamsInput>(`cr-test-params-${templateId}`, {});
   const values: ParamsInput = { ...initialValues(params) };
@@ -34,7 +33,6 @@ export function usePreviewData(templateId: string) {
 
 export interface TabProps {
   template: TemplateAdminDetails;
-  datasources: DatasourceOption[];
   testParams: ParamsInput;
   onTestParams: (v: ParamsInput) => void;
   previewData: Record<string, unknown> | null;

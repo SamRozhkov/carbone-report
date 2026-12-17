@@ -480,7 +480,7 @@ Templates can be exported from one environment (for example, a test one) and imp
 
 **What is moved.** The document file of the current version, the description, the default format, the “Available to everyone” flag, the category (by name), the access groups (by name), SQL queries, parameters and descriptions of the data sources used — only for information and matching.
 
-**Format v2 and compatibility.** For every query and SQL list parameter, the `datasource` field contains the connection name. Additional connections are described in `extraDatasources`: an administrator's archive contains the name, host, port, database, user and SSL mode; an editor's archive contains only names (connection settings are not shown to an editor). Import accepts v1 and v2 archives; queries and SQL list parameters from a v1 archive use the template's connection.
+**Format v2 and compatibility.** For every query and SQL list parameter, `datasource` is `null` when the template's default connection is used; for an additional connection, the field contains its name. Additional connections are described in `extraDatasources`: an administrator's archive contains the name, host, port, database, user and SSL mode; an editor's archive contains only names (connection settings are not shown to an editor). Import accepts v1 and v2 archives; queries and SQL list parameters from a v1 archive use the template's connection.
 
 **What is not moved.** Data source passwords and their CA certificates (the source in the target environment must be created in advance), identifiers, dates, authors, run history and save errors, earlier versions of the file.
 

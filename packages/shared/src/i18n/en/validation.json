@@ -17,8 +17,8 @@
   "param": {
     "selectNeedsOption": "select requires at least one option",
     "sqlRequired": "enter the SQL query for the options",
-    "datasourceRequired": "choose a connection for a query-list parameter",
-    "datasourceForbidden": "a connection is allowed only for a query-list parameter",
+    "datasourceRequired": "choose a connection for an SQL list parameter",
+    "datasourceForbidden": "a connection is allowed only for an SQL list parameter",
     "sqlNoOptions": "options of an SQL list are defined by the query",
     "multipleDefaults": "several values are allowed only with multiple choice",
     "sqlOnlyQuery": "SQL is allowed only for the “SQL list” type",

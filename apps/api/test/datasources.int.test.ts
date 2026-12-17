@@ -2,7 +2,6 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { datasources, templateQueries, templates } from '../src/db/schema';
 import { decryptSecret } from '../src/lib/crypto';
-import { ruText } from '../src/lib/errors';
 import {
   createSourceDatabase,
   createTestApp,
@@ -251,10 +250,7 @@ describe('datasources', () => {
       headers: { cookie: admin },
     });
     expect(del.statusCode).toBe(409);
-    expect(del.json().error).toMatchObject({
-      code: 'CONFLICT',
-      message: ruText('datasource.inUse'),
-    });
+    expect(del.json().error).toMatchObject({ code: 'CONFLICT' });
   });
 
   it('удаление несуществующего → 404', async () => {

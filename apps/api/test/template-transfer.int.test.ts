@@ -731,8 +731,8 @@ describe('перенос шаблонов между средами', () => {
     if (what === 'queries') {
       // Запрос графика удалить нельзя — меняем SQL.
       const edited = [
-        { key: 'rows', sql: 'select 3 as x', mode: 'list' },
-        { key: 'head', sql: 'select 2 as y', mode: 'single' },
+        { key: 'rows', sql: 'select 3 as x', mode: 'list', datasourceId: dsB },
+        { key: 'head', sql: 'select 2 as y', mode: 'single', datasourceId: dsB },
       ];
       expect((await put(`/api/templates/${id}/queries`, edited)).statusCode).toBe(200);
     } else if (what === 'params') {

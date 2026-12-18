@@ -35,6 +35,62 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: qpdf для тестов шифрования PDF
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
+      - name: Диагностика qpdf @args
+        continue-on-error: true
+        run: |
+          qpdf --version
+          node --input-type=module <<'NODE'
+          import { execFile, execFileSync } from 'node:child_process';
+          import { accessSync, constants, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+
+          console.log(JSON.stringify({ tmpdir: tmpdir(), uid: process.getuid(), gid: process.getgid() }));
+          const directory = mkdtempSync(join(tmpdir(), 'qpdf-args-'));
+          const input = join(directory, 'in.pdf');
+          const output = join(directory, 'out.pdf');
+          const argsFile = join(directory, 'args');
+          execFileSync('qpdf', ['--empty', input], { stdio: 'inherit' });
+          const args = [input, '--encrypt', 'secret', 'owner', '256', '--', output, ''].join('\n');
+          writeFileSync(argsFile, args, { mode: 0o600 });
+
+          for (const [label, path, accessMode] of [
+            ['directory', directory, constants.R_OK | constants.W_OK | constants.X_OK],
+            ['args', argsFile, constants.R_OK],
+          ]) {
+            const info = statSync(path);
+            let access = 'ok';
+            try {
+              accessSync(path, accessMode);
+            } catch (error) {
+              access = error.code;
+            }
+            console.log(
+              label,
+              JSON.stringify({
+                path,
+                mode: (info.mode & 0o777).toString(8),
+                uid: info.uid,
+                gid: info.gid,
+                size: info.size,
+                access,
+              }),
+            );
+          }
+
+          function run(label, argv, stdin) {
+            return new Promise((resolve) => {
+              const child = execFile('qpdf', argv, { encoding: 'utf8' }, (error, stdout, stderr) => {
+                console.log(label, JSON.stringify({ code: error?.code ?? 0, stdout, stderr }));
+                resolve();
+              });
+              child.stdin.end(stdin);
+            });
+          }
+
+          await run('@file', [`@${argsFile}`]);
+          await run('@stdin', ['@-'], args);
+          NODE
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm i18n:check

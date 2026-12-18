@@ -1,0 +1,78 @@
+name: Ошибка
+description: Сообщить о воспроизводимой проблеме в Carbone Reports
+title: '[Bug]: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не публикуйте пароли, токены, cookie, закрытые ключи, персональные данные и сведения об уязвимостях. Для уязвимостей используйте инструкции из `SECURITY.md`.
+  - type: input
+    id: version
+    attributes:
+      label: Версия или коммит
+      description: Например, 2.18.0 или SHA коммита из ветки main.
+      placeholder: '2.18.0'
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Компонент
+      options:
+        - Веб-интерфейс
+        - API
+        - Формирование документа / Carbone
+        - Электронная подпись
+        - Резервное копирование
+        - Docker Compose
+        - Helm / Kubernetes
+        - Документация
+        - Другое
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Опишите минимальную последовательность действий на тестовых данных.
+      placeholder: |
+        1. Откройте …
+        2. Нажмите …
+        3. Получите …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: Укажите текст ошибки и приложите скриншот, если он помогает.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      description: ОС, браузер, Docker/Kubernetes и другие относящиеся к проблеме сведения.
+      placeholder: 'macOS 15, Chrome 143, Docker Compose v2'
+  - type: textarea
+    id: logs
+    attributes:
+      label: Диагностические сведения
+      description: Приложите только относящиеся к ошибке строки, удалив секреты и личные данные.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка перед отправкой
+      options:
+        - label: Я проверил существующие issues и не нашёл такой же ошибки.
+          required: true
+        - label: В обращении нет секретов, реальных персональных данных и сведений об уязвимости.
+          required: true

@@ -1,0 +1,39 @@
+name: Предложение функции
+description: Предложить новую возможность или улучшение Carbone Reports
+title: '[Feature]: '
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу нужно решить
+      description: Опишите сценарий пользователя и текущее ограничение.
+      placeholder: При формировании … необходимо …, сейчас …
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      description: Опишите ожидаемое поведение, параметры и результат.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные альтернативы
+      description: Как задача решается сейчас и почему этого недостаточно.
+  - type: textarea
+    id: examples
+    attributes:
+      label: Примеры и дополнительный контекст
+      description: Добавьте ссылки, обезличенные примеры документов или макеты интерфейса.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка перед отправкой
+      options:
+        - label: Я проверил существующие issues и не нашёл такого же предложения.
+          required: true
+        - label: В обращении нет секретов и реальных персональных данных.
+          required: true

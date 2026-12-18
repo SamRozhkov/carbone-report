@@ -253,6 +253,10 @@ export const templateQueries = pgTable(
     key: text('key').notNull(),
     sql: text('sql').notNull(),
     mode: text('mode').$type<QueryMode>().notNull(),
+    /** Подключение, в котором выполняется запрос. */
+    datasourceId: uuid('datasource_id')
+      .notNull()
+      .references(() => datasources.id, { onDelete: 'restrict' }),
     sortOrder: integer('sort_order').notNull(),
   },
   (t) => [unique().on(t.templateId, t.key)],
@@ -272,10 +276,18 @@ export const templateParams = pgTable(
     defaultValue: jsonb('default_value').$type<ParamValue>(),
     options: jsonb('options').$type<SelectOption[] | null>(),
     sql: text('sql'),
+    /** Только для type=query: подключение, в котором выполняется sql. */
+    datasourceId: uuid('datasource_id').references(() => datasources.id, { onDelete: 'restrict' }),
     multiple: boolean('multiple').notNull().default(false),
     sortOrder: integer('sort_order').notNull(),
   },
-  (t) => [unique().on(t.templateId, t.name)],
+  (t) => [
+    unique().on(t.templateId, t.name),
+    check(
+      'template_params_query_datasource_check',
+      sql`${t.type} <> 'query' OR ${t.datasourceId} IS NOT NULL`,
+    ),
+  ],
 );
 
 /** Графики конструктора (§35.3): настройки без ключа — в config. */

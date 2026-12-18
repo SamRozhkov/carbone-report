@@ -24,7 +24,7 @@ import { isEmptyParam } from '../lib/params';
 import { Field } from './Field';
 
 export interface ParamFieldProps {
-  param: TemplateParam;
+  param: TemplateParam | TemplateParamDto;
   value: ParamValue;
   onChange: (v: ParamValue) => void;
   error?: string;

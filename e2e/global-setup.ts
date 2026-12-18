@@ -26,8 +26,15 @@ export default async function globalSetup(): Promise<void> {
     res = await putFile();
   }
   expect(res.ok(), `восстановление файла шаблона: ${res.status()}`).toBeTruthy();
-  await api.put(`/api/templates/${id}/queries`, DEMO_QUERIES);
-  await api.put(`/api/templates/${id}/params`, DEMO_PARAMS);
+  const { datasourceId } = await api.get<{ datasourceId: string }>(`/api/templates/${id}`);
+  await api.put(
+    `/api/templates/${id}/queries`,
+    DEMO_QUERIES.map((q) => ({ ...q, datasourceId })),
+  );
+  await api.put(
+    `/api/templates/${id}/params`,
+    DEMO_PARAMS.map((p) => (p.type === 'query' ? { ...p, datasourceId } : p)),
+  );
   // Доступ — как после demo-seed: «доступно всем», категория «Финансы» (если есть), без групп.
   const categories = await api.get<{ id: string; name: string }[]>('/api/categories');
   const category = categories.find((c) => c.name === DEMO.categoryName);

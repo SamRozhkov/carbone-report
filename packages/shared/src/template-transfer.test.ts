@@ -3,7 +3,9 @@ import { PDF_SIGNATURE_PROTECTION_MESSAGE } from './pdf-options';
 import {
   ExportTemplatesBody,
   ImportDecisions,
+  normalizeTransferManifest,
   TransferManifest,
+  TransferManifestLoose,
   transferAttachmentPath,
   transferFilePath,
   type TransferTemplate,
@@ -35,7 +37,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
       username: 'ro',
       sslMode: 'disable',
     },
-    queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+    queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],
     params: [
       {
         name: 'from',
@@ -47,6 +49,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
         sql: null,
         multiple: false,
         sortOrder: 0,
+        datasource: null,
       },
     ],
     file: transferFilePath(0, 'docx'),
@@ -57,7 +60,7 @@ function tpl(over: Partial<TransferTemplate> = {}): TransferTemplate {
 
 const manifest = (templates: TransferTemplate[] = [tpl()]) => ({
   format: 'carbone-reports/templates',
-  formatVersion: 1,
+  formatVersion: 2,
   appVersion: '2.3.0',
   exportedAt: '2026-10-10T09:00:00.000Z',
   templates,
@@ -70,7 +73,8 @@ describe('TransferManifest', () => {
 
   it('не принимает чужой формат и версию', () => {
     expect(TransferManifest.safeParse({ ...manifest(), format: 'x' }).success).toBe(false);
-    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 2 }).success).toBe(false);
+    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 1 }).success).toBe(false);
+    expect(TransferManifest.safeParse({ ...manifest(), formatVersion: 3 }).success).toBe(false);
   });
 
   it('лишние поля отвергаются (в манифесте, шаблоне, источнике)', () => {
@@ -119,9 +123,23 @@ describe('TransferManifest', () => {
     );
   });
 
+  it('отклоняет подключение у параметра не-query', () => {
+    const result = TransferManifest.safeParse(
+      manifest([tpl({ params: [{ ...tpl().params[0]!, datasource: 'warehouse' }] })]),
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: ['templates', 0, 'params', 0, 'datasourceId'],
+        message: 'v:param.datasourceForbidden',
+      }),
+    );
+  });
+
   it('запросы и параметры проверяются схемами ручного ввода', () => {
     const badKey = tpl({
-      queries: [{ key: 'params', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+      queries: [{ key: 'params', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null }],
     });
     expect(TransferManifest.safeParse(manifest([badKey])).success).toBe(false);
     const badParam = tpl({
@@ -147,6 +165,48 @@ describe('TransferManifest: строгость и названия', () => {
   });
 });
 
+describe('TransferManifestLoose', () => {
+  it('принимает v1 без datasource и нормализует его к v2', () => {
+    const legacy = manifest([
+      tpl({
+        queries: [{ key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 }],
+        params: [
+          {
+            name: 'from',
+            label: 'С',
+            type: 'date',
+            required: true,
+            defaultValue: null,
+            options: null,
+            sql: null,
+            multiple: false,
+            sortOrder: 0,
+          },
+        ],
+      } as never),
+    ]);
+    const loose = TransferManifestLoose.parse({ ...legacy, formatVersion: 1 });
+    const normalized = normalizeTransferManifest(loose);
+    expect(normalized.formatVersion).toBe(2);
+    expect(normalized.templates[0]!.queries[0]!.datasource).toBeNull();
+    expect(normalized.templates[0]!.params[0]!.datasource).toBeNull();
+    expect(TransferManifest.safeParse(normalized).success).toBe(true);
+  });
+
+  it('принимает v2 с именами подключений и отвергает другие версии', () => {
+    const current = manifest([
+      tpl({
+        extraDatasources: [{ name: 'warehouse' }],
+        queries: [
+          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: 'warehouse' },
+        ],
+      }),
+    ]);
+    expect(normalizeTransferManifest(TransferManifestLoose.parse(current))).toEqual(current);
+    expect(TransferManifestLoose.safeParse({ ...current, formatVersion: 3 }).success).toBe(false);
+  });
+});
+
 describe('ExportTemplatesBody', () => {
   it('идентификаторы в верхнем регистре приводятся к нижнему', () => {
     const id = '3F2B8C1E-0D4A-4B7E-9C55-2A1F6E8D7B90';
@@ -168,23 +228,31 @@ describe('ImportDecisions', () => {
   const ID = '3F2B8C1E-0D4A-4B7E-9C55-2A1F6E8D7B90';
   it('targetId обязателен для update и запрещён для прочих действий', () => {
     const ok = ImportDecisions.parse([
-      { index: 0, action: 'update', datasourceId: ID, targetId: ID, targetUpdatedAt: 'x' },
-      { index: 1, action: 'create', datasourceId: ID },
+      {
+        index: 0,
+        action: 'update',
+        datasourceMap: { src: ID },
+        targetId: ID,
+        targetUpdatedAt: 'x',
+      },
+      { index: 1, action: 'create', datasourceMap: { src: ID } },
       { index: 2, action: 'skip', targetId: null },
     ]);
     expect(ok[0]!.targetId).toBe(ID.toLowerCase());
-    expect(ok[0]!.datasourceId).toBe(ID.toLowerCase());
-    expect(
-      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceId: ID, targetId: ID }])
-        .success,
-    ).toBe(false);
+    expect(ok[0]!.datasourceMap).toEqual({ src: ID.toLowerCase() });
     expect(
       ImportDecisions.safeParse([
-        { index: 0, action: 'copy', datasourceId: ID, targetUpdatedAt: 'x' },
+        { index: 0, action: 'update', datasourceMap: { src: ID }, targetId: ID },
       ]).success,
     ).toBe(false);
     expect(
-      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceId: ID }]).success,
+      ImportDecisions.safeParse([
+        { index: 0, action: 'copy', datasourceMap: { src: ID }, targetUpdatedAt: 'x' },
+      ]).success,
+    ).toBe(false);
+    expect(
+      ImportDecisions.safeParse([{ index: 0, action: 'update', datasourceMap: { src: ID } }])
+        .success,
     ).toBe(false);
     for (const action of ['create', 'copy', 'skip'])
       expect(ImportDecisions.safeParse([{ index: 0, action, targetId: ID }]).success).toBe(false);
@@ -201,7 +269,7 @@ describe('TransferTemplate: графики (§35.6)', () => {
   });
   const manifest = (t: Partial<TransferTemplate>) => ({
     format: 'carbone-reports/templates',
-    formatVersion: 1,
+    formatVersion: 2,
     appVersion: '2.6.0',
     exportedAt: '2026-10-14T09:00:00.000Z',
     templates: [{ ...tpl(), ...t }],
@@ -242,15 +310,15 @@ describe('TransferTemplate: графики (§35.6)', () => {
     ).toContain('нет запроса "nope" в шаблоне архива');
     expect(
       messages({
-        queries: [{ key: 'rows', sql: 'select 1', mode: 'single', sortOrder: 0 }],
+        queries: [{ key: 'rows', sql: 'select 1', mode: 'single', sortOrder: 0, datasource: null }],
         charts: [chart()],
       }),
     ).toContain('запрос "rows" должен возвращать список строк');
     expect(
       messages({
         queries: [
-          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0 },
-          { key: 'charts', sql: 'select 1', mode: 'list', sortOrder: 1 },
+          { key: 'rows', sql: 'select 1', mode: 'list', sortOrder: 0, datasource: null },
+          { key: 'charts', sql: 'select 1', mode: 'list', sortOrder: 1, datasource: null },
         ],
         charts: [chart()],
       }),

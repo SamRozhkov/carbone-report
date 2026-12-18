@@ -50,7 +50,7 @@ const req = (
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
 
-const QUERY = { key: 'rows', mode: 'list', sql: 'select 1 as n' };
+const query = () => ({ key: 'rows', mode: 'list', sql: 'select 1 as n', datasourceId: dsId });
 
 beforeAll(async () => {
   t = await createTestApp({ carbone });
@@ -133,7 +133,7 @@ describe('редактор в конструкторе шаблонов', () => 
   it('правит свой закрытый шаблон, но не генерирует по нему отчёт', async () => {
     const d = await req('GET', `/api/templates/${ownA}`, editorA.cookie);
     expect(d.json()).toHaveProperty('queries');
-    const q = await req('PUT', `/api/templates/${ownA}/queries`, editorA.cookie, [QUERY]);
+    const q = await req('PUT', `/api/templates/${ownA}/queries`, editorA.cookie, [query()]);
     expect(q.statusCode, q.body).toBe(200);
     const p = await req('POST', `/api/templates/${ownA}/preview`, editorA.cookie, {
       params: {},
@@ -154,7 +154,7 @@ describe('редактор в конструкторе шаблонов', () => 
     // Чужой редактор шаблона не видит.
     const c = editorC.cookie;
     expect((await req('GET', `/api/templates/${ownA}`, c)).statusCode).toBe(404);
-    expect((await req('PUT', `/api/templates/${ownA}/queries`, c, [QUERY])).statusCode).toBe(404);
+    expect((await req('PUT', `/api/templates/${ownA}/queries`, c, [query()])).statusCode).toBe(404);
     expect(
       (await req('POST', `/api/templates/${ownA}/preview`, c, { params: {}, mode: 'data' }))
         .statusCode,
@@ -174,6 +174,7 @@ describe('редактор в конструкторе шаблонов', () => 
       defaultValue: null,
       options: null,
       sql: "select 1 as value, 'Москва' as label",
+      datasourceId: dsId,
       multiple: false,
     };
     const url = (id: string) => `/api/templates/${id}/params/city/options`;
@@ -200,7 +201,7 @@ describe('редактор в конструкторе шаблонов', () => 
       canManageEditors: false,
     });
     expect(d.json()).toHaveProperty('queries');
-    const q = await req('PUT', `/api/templates/${ownA}/queries`, editorB.cookie, [QUERY]);
+    const q = await req('PUT', `/api/templates/${ownA}/queries`, editorB.cookie, [query()]);
     expect(q.statusCode, q.body).toBe(200);
     const del = await req('DELETE', `/api/templates/${ownA}`, editorB.cookie);
     expect(del.statusCode).toBe(403);
@@ -263,7 +264,7 @@ describe('редактор в конструкторе шаблонов', () => 
     const r = await req('PATCH', `/api/users/${editorA.id}`, admin, { role: 'user' });
     expect(r.statusCode, r.body).toBe(200);
     expect(
-      (await req('PUT', `/api/templates/${ownA}/queries`, editorA.cookie, [QUERY])).statusCode,
+      (await req('PUT', `/api/templates/${ownA}/queries`, editorA.cookie, [query()])).statusCode,
     ).toBe(401);
     const login = await t.app.inject({
       method: 'POST',
@@ -272,7 +273,7 @@ describe('редактор в конструкторе шаблонов', () => 
     });
     expect(login.statusCode).toBe(200);
     const cookie = String(login.headers['set-cookie']).split(';')[0]!;
-    expect((await req('PUT', `/api/templates/${ownA}/queries`, cookie, [QUERY])).statusCode).toBe(
+    expect((await req('PUT', `/api/templates/${ownA}/queries`, cookie, [query()])).statusCode).toBe(
       403,
     );
   });

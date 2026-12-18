@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { templateParams, templateQueries } from '../src/db/schema';
+import { templateParams, templateQueries, templates } from '../src/db/schema';
 import {
   createSourceDatabase,
   createTestApp,
@@ -39,11 +39,15 @@ async function createTpl(datasourceId: string): Promise<string> {
   return id;
 }
 
-/** Запрос, записанный в БД в обход проверки (как сохранённый до 2.16.0). */
+/** Запрос, записанный в БД в обход проверки (как сохранённый до 2.16.0), — в подключении шаблона. */
 async function storeQuery(templateId: string, key: string, sql: string) {
+  const [tpl] = await t.deps.db
+    .select({ datasourceId: templates.datasourceId })
+    .from(templates)
+    .where(eq(templates.id, templateId));
   await t.deps.db
     .insert(templateQueries)
-    .values({ templateId, key, sql, mode: 'list', sortOrder: 0 });
+    .values({ templateId, key, sql, mode: 'list', datasourceId: tpl!.datasourceId, sortOrder: 0 });
 }
 
 beforeAll(async () => {
@@ -128,6 +132,7 @@ describe('выполнение запроса, сохранённого до 2.1
       defaultValue: null,
       options: null,
       sql: 'select pg_sleep(1) as value',
+      datasourceId: deadDs,
       multiple: false,
       sortOrder: 0,
     });
@@ -169,8 +174,8 @@ describe('сохранение (§47.2)', () => {
   it('запрос шаблона: 400 VALIDATION у поля sql, ru и en', async () => {
     const id = await createTpl(liveDs);
     const body = [
-      { key: 'ok', sql: 'select 1', mode: 'list' },
-      { key: 'bad', sql: 'update orders set total = 0', mode: 'list' },
+      { key: 'ok', sql: 'select 1', mode: 'list', datasourceId: liveDs },
+      { key: 'bad', sql: 'update orders set total = 0', mode: 'list', datasourceId: liveDs },
     ];
     const ru = await put(id, 'queries', body);
     expect(ru.statusCode).toBe(400);
@@ -204,6 +209,7 @@ describe('сохранение (§47.2)', () => {
         defaultValue: null,
         options: null,
         sql: 'select id as value from orders for share',
+        datasourceId: liveDs,
         multiple: false,
       },
     ]);
@@ -219,8 +225,12 @@ describe('сохранение (§47.2)', () => {
 
   it('демо-шаблон «Счёт (демо)» сохраняется', async () => {
     const id = await createTpl(liveDs);
-    expect((await put(id, 'queries', DEMO_QUERIES)).statusCode).toBe(200);
-    expect((await put(id, 'params', DEMO_PARAMS)).statusCode).toBe(200);
+    const queries = DEMO_QUERIES.map((q) => ({ ...q, datasourceId: liveDs }));
+    const params = DEMO_PARAMS.map((p) =>
+      p.type === 'query' ? { ...p, datasourceId: liveDs } : p,
+    );
+    expect((await put(id, 'queries', queries)).statusCode).toBe(200);
+    expect((await put(id, 'params', params)).statusCode).toBe(200);
   });
 });
 

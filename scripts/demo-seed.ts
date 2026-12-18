@@ -112,8 +112,17 @@ async function main() {
     console.log(`✓ файл шаблона «${tpl.name}» восстановлен`);
   }
   await call('PATCH', `/api/templates/${tpl.id}`, { datasourceId: ds.id, defaultOutput: 'pdf' });
-  await call('PUT', `/api/templates/${tpl.id}/params`, DEMO_PARAMS);
-  await call('PUT', `/api/templates/${tpl.id}/queries`, DEMO_QUERIES);
+  // Запросы и SQL-параметры выполняются в подключении шаблона.
+  await call(
+    'PUT',
+    `/api/templates/${tpl.id}/params`,
+    DEMO_PARAMS.map((p) => (p.type === 'query' ? { ...p, datasourceId: ds.id } : p)),
+  );
+  await call(
+    'PUT',
+    `/api/templates/${tpl.id}/queries`,
+    DEMO_QUERIES.map((q) => ({ ...q, datasourceId: ds.id })),
+  );
   console.log(`✓ запросы и параметры шаблона приведены к эталону (id ${tpl.id})`);
 
   type Named = { id: string; name: string };

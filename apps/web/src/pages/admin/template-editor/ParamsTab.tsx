@@ -1,9 +1,11 @@
 import type {
+  DatasourceOption,
   ParamOptionsResult,
   ParamType,
   ParamValue,
   TemplateAdminDetails,
   TemplateParam,
+  TemplateParamDto,
 } from '@carbone-reports/shared';
 import { sqlCompareRefs } from '@carbone-reports/shared';
 import { ArrowDown, ArrowUp, Plus, TrashBin } from '@gravity-ui/icons';
@@ -40,6 +42,7 @@ interface Draft {
   defaultValue: ParamValue;
   optionsText: string;
   sql: string;
+  datasourceId: string;
   multiple: boolean;
 }
 
@@ -74,7 +77,7 @@ export function anyHints(sql: string, drafts: Draft[]): string[] {
 
 const CHECK_SHOWN = 20;
 
-const toDraft = (p: TemplateParam, id: number): Draft => ({
+const toDraft = (p: TemplateParamDto, id: number, defaultDatasourceId: string): Draft => ({
   id,
   name: p.name,
   label: p.label,
@@ -83,6 +86,7 @@ const toDraft = (p: TemplateParam, id: number): Draft => ({
   defaultValue: p.defaultValue,
   optionsText: formatOptions(p.options),
   sql: p.sql ?? '',
+  datasourceId: p.datasourceId ?? defaultDatasourceId,
   multiple: p.multiple,
 });
 
@@ -113,6 +117,7 @@ const toParam = (d: Draft): TemplateParam => ({
         : trimDefault(d.defaultValue),
   options: d.type === 'select' ? parseOptions(d.optionsText) : null,
   sql: d.type === 'query' ? d.sql : null,
+  datasourceId: d.type === 'query' ? d.datasourceId : undefined,
   multiple: d.type === 'query' && d.multiple,
 });
 
@@ -183,19 +188,26 @@ function toggleMultiple(v: ParamValue, multiple: boolean): ParamValue {
   return Array.isArray(v) ? (v[0] ?? null) : v;
 }
 
-export function ParamsTab({ template }: { template: TemplateAdminDetails }) {
+export function ParamsTab({
+  template,
+  datasources,
+}: {
+  template: TemplateAdminDetails;
+  datasources: DatasourceOption[];
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
   const nextId = useRef(0);
   const makeDrafts = (tpl: TemplateAdminDetails) =>
-    tpl.params.map((p) => toDraft(p, nextId.current++));
+    tpl.params.map((p) => toDraft(p, nextId.current++, tpl.datasourceId));
   const [baseline, setBaseline] = useState(template);
   const [drafts, setDrafts] = useState<Draft[]>(() => makeDrafts(template));
   const [testValues] = useTestParams(template.id, template.params);
   const testParams = pickParams(template.params, testValues);
   const strip = (ds: Draft[]) => JSON.stringify(ds.map(({ id: _id, ...rest }) => rest));
-  const dirty = strip(drafts) !== strip(baseline.params.map((p) => toDraft(p, 0)));
+  const dirty =
+    strip(drafts) !== strip(baseline.params.map((p) => toDraft(p, 0, baseline.datasourceId)));
   const reseed = (tpl: TemplateAdminDetails) => {
     setBaseline(tpl);
     setDrafts(makeDrafts(tpl));
@@ -265,6 +277,7 @@ export function ParamsTab({ template }: { template: TemplateAdminDetails }) {
           defaultValue: null,
           optionsText: '',
           sql: '',
+          datasourceId: template.datasourceId,
           multiple: false,
         },
       ];
@@ -370,6 +383,15 @@ export function ParamsTab({ template }: { template: TemplateAdminDetails }) {
               )}
               {d.type === 'query' && (
                 <div className="cr-stack">
+                  <Field label={t('editor:params.datasource')} error={errorFor(i, 'datasourceId')}>
+                    <Select
+                      aria-label={t('editor:params.datasourceAria', { n })}
+                      value={[d.datasourceId]}
+                      options={datasources.map((d) => ({ value: d.id, content: d.name }))}
+                      onUpdate={([v]) => v && update(i, { datasourceId: v })}
+                      width="max"
+                    />
+                  </Field>
                   <Field group label={t('editor:params.sql')} error={errorFor(i, 'sql')}>
                     <CodeEditor
                       language="sql"
@@ -405,7 +427,11 @@ export function ParamsTab({ template }: { template: TemplateAdminDetails }) {
                     name={d.name}
                     n={n}
                     saved={baseline.params.some(
-                      (p) => p.name === d.name && p.type === 'query' && p.sql === d.sql,
+                      (p) =>
+                        p.name === d.name &&
+                        p.type === 'query' &&
+                        p.sql === d.sql &&
+                        p.datasourceId === d.datasourceId,
                     )}
                     testParams={testParams}
                   />

@@ -10,6 +10,8 @@ import {
   TRANSFER_FORMAT_VERSION,
   TRANSFER_MANIFEST_FILE,
   TransferManifest,
+  TransferManifestLoose,
+  normalizeTransferManifest,
 } from '@carbone-reports/shared/template-transfer';
 import { MAX_PDF_ATTACHMENT_BYTES, MAX_PDF_ATTACHMENT_PAGES } from '@carbone-reports/shared';
 import { AppError, issueText, localizedSafeParse, text, type Msg } from '../../../lib/errors';
@@ -176,14 +178,16 @@ function parseManifest(raw: Buffer): TransferManifest {
   if (head.format !== TRANSFER_FORMAT) {
     throw importInvalid('import.notTransferArchive');
   }
-  if (head.formatVersion !== TRANSFER_FORMAT_VERSION) {
+  if (head.formatVersion !== 1 && head.formatVersion !== TRANSFER_FORMAT_VERSION) {
     throw importInvalid('import.formatVersion', {
       version: JSON.stringify(head.formatVersion),
-      expected: TRANSFER_FORMAT_VERSION,
+      expected: `1–${TRANSFER_FORMAT_VERSION}`,
     });
   }
   // Сообщение issue входит в текст ошибки и переводится на язык запроса (§44.4).
-  const parsed = localizedSafeParse(TransferManifest, json);
+  // Loose-схема принимает и прежний формат (v1 — без имён подключений у запросов и параметров);
+  // нормализация приводит его к текущей модели: отсутствующее имя — подключение шаблона.
+  const parsed = localizedSafeParse(TransferManifestLoose, json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
     const [first, index, ...rest] = issue.path;
@@ -202,7 +206,7 @@ function parseManifest(raw: Buffer): TransferManifest {
       ? importInvalid('import.manifestPath', { file, path: issue.path.join('.'), message })
       : importInvalid('import.manifest', { file, message });
   }
-  return parsed.data as TransferManifest;
+  return normalizeTransferManifest(parsed.data);
 }
 
 /**

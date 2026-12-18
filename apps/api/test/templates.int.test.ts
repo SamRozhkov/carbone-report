@@ -69,7 +69,7 @@ describe('templates', () => {
   it('user видит список и детали без SQL', async () => {
     const id = await createTemplate(t, admin, dsId, {
       public: true,
-      queries: [{ key: 'q', mode: 'list', sql: 'select secret from t' }],
+      queries: [{ key: 'q', mode: 'list', sql: 'select secret from t', datasourceId: dsId }],
     });
     const list = await t.app.inject({
       method: 'GET',
@@ -154,8 +154,8 @@ describe('templates', () => {
       url: `/api/templates/${id}/queries`,
       headers: { cookie: admin },
       payload: [
-        { key: 'a', mode: 'list', sql: 'select 1' },
-        { key: 'a', mode: 'single', sql: 'select 2' },
+        { key: 'a', mode: 'list', sql: 'select 1', datasourceId: dsId },
+        { key: 'a', mode: 'single', sql: 'select 2', datasourceId: dsId },
       ],
     });
     expect(dup.statusCode).toBe(400);
@@ -164,22 +164,24 @@ describe('templates', () => {
       url: `/api/templates/${id}/queries`,
       headers: { cookie: admin },
       payload: [
-        { key: 'a', mode: 'list', sql: 'select 1' },
-        { key: 'b', mode: 'single', sql: 'select 2' },
+        { key: 'a', mode: 'list', sql: 'select 1', datasourceId: dsId },
+        { key: 'b', mode: 'single', sql: 'select 2', datasourceId: dsId },
       ],
     });
     await t.app.inject({
       method: 'PUT',
       url: `/api/templates/${id}/queries`,
       headers: { cookie: admin },
-      payload: [{ key: 'b', mode: 'single', sql: 'select 3' }],
+      payload: [{ key: 'b', mode: 'single', sql: 'select 3', datasourceId: dsId }],
     });
     const d = await t.app.inject({
       method: 'GET',
       url: `/api/templates/${id}`,
       headers: { cookie: admin },
     });
-    expect(d.json().queries).toEqual([{ key: 'b', mode: 'single', sql: 'select 3' }]);
+    expect(d.json().queries).toEqual([
+      { key: 'b', mode: 'single', sql: 'select 3', datasourceId: dsId },
+    ]);
   });
 
   it('PUT params: default неверного типа → 400 с полем', async () => {
@@ -214,6 +216,7 @@ describe('templates', () => {
       defaultValue: null,
       options: null,
       sql,
+      datasourceId: dsId,
       multiple: false,
     });
     const id = await createTemplate(t, admin, dsId);
@@ -252,7 +255,7 @@ describe('templates', () => {
 
   it('дублирование копирует файл, запросы и параметры, но с новым doc key', async () => {
     const id = await createTemplate(t, admin, dsId, {
-      queries: [{ key: 'q', mode: 'list', sql: 'select 1' }],
+      queries: [{ key: 'q', mode: 'list', sql: 'select 1', datasourceId: dsId }],
       params: [
         {
           name: 'p',

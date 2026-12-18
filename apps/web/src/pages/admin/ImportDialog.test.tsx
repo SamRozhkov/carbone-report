@@ -19,13 +19,10 @@ const ds = [DS1, DS2].map((id, i) => ({
 const T1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const T2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
-const item = (over: Record<string, unknown>) => ({
-  index: 0,
-  name: 'Счёт',
-  description: '',
-  fileExt: 'docx',
-  existing: [],
-  datasource: {
+const archiveDatasource = (over: Record<string, unknown> = {}) => ({
+  name: 'Склад',
+  match: DS1,
+  connection: {
     name: 'Склад',
     host: 'db',
     port: 5432,
@@ -33,7 +30,16 @@ const item = (over: Record<string, unknown>) => ({
     username: 'ro',
     sslMode: 'disable',
   },
-  datasourceMatch: DS1,
+  ...over,
+});
+
+const item = (over: Record<string, unknown>) => ({
+  index: 0,
+  name: 'Счёт',
+  description: '',
+  fileExt: 'docx',
+  existing: [],
+  datasources: [archiveDatasource()],
   category: null,
   categoryExists: true,
   categorySkipped: false,
@@ -110,8 +116,109 @@ describe('ImportDialog', () => {
     expect(await within(dialog).findByText('создан')).toBeInTheDocument();
     const form = calls.find((c) => c.path === '/api/templates/import')!.body as FormData;
     expect(JSON.parse(form.get('decisions') as string)).toEqual([
-      { index: 0, action: 'create', datasourceId: DS1 },
+      { index: 0, action: 'create', datasourceMap: { Склад: DS1 } },
     ]);
+  });
+
+  it('архив с двумя подключениями: для каждого имени свой выбор', async () => {
+    mockApi([
+      ...base,
+      {
+        method: 'POST',
+        path: '/api/templates/import/preview',
+        body: preview([
+          item({
+            datasources: [
+              archiveDatasource({ match: null }),
+              archiveDatasource({
+                name: 'Продажи',
+                match: null,
+                connection: {
+                  name: 'Продажи',
+                  host: 'sales-db',
+                  port: 5433,
+                  database: 'sales',
+                  username: 'reader',
+                  sslMode: 'disable',
+                },
+              }),
+            ],
+          }),
+        ]),
+      },
+    ]);
+    const dialog = await openDialog();
+    await within(dialog).findByText('Счёт');
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Источник данных «Склад»: Счёт' }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Источник данных «Продажи»: Счёт' }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('db:5432/wh · ro')).toBeInTheDocument();
+    expect(within(dialog).getByText('sales-db:5433/sales · reader')).toBeInTheDocument();
+  });
+
+  it('решение содержит datasourceMap по всем именам', async () => {
+    const { calls } = mockApi([
+      ...base,
+      {
+        method: 'POST',
+        path: '/api/templates/import/preview',
+        body: preview([
+          item({
+            datasources: [
+              archiveDatasource({ match: null }),
+              archiveDatasource({ name: 'Продажи', match: null }),
+            ],
+          }),
+        ]),
+      },
+      {
+        method: 'POST',
+        path: '/api/templates/import',
+        body: { templates: [{ index: 0, action: 'create', name: 'Счёт', id: T1 }] },
+      },
+    ]);
+    const dialog = await openDialog();
+    await within(dialog).findByText('Счёт');
+    const apply = within(dialog).getByRole('button', { name: 'Загрузить' });
+    expect(apply).toBeDisabled();
+    await pickOption(
+      within(dialog).getByRole('combobox', { name: 'Источник данных «Склад»: Счёт' }),
+      'Склад',
+    );
+    expect(apply).toBeDisabled();
+    await pickOption(
+      within(dialog).getByRole('combobox', { name: 'Источник данных «Продажи»: Счёт' }),
+      'Продажи',
+    );
+    await waitFor(() => expect(apply).toBeEnabled());
+    await userEvent.click(apply);
+    await within(dialog).findByText('создан');
+    const form = calls.find((c) => c.path === '/api/templates/import')!.body as FormData;
+    expect(JSON.parse(form.get('decisions') as string)).toEqual([
+      { index: 0, action: 'create', datasourceMap: { Склад: DS1, Продажи: DS2 } },
+    ]);
+  });
+
+  it('единственный локальный источник с таким именем подставлен автоматически', async () => {
+    mockApi([
+      ...base,
+      {
+        method: 'POST',
+        path: '/api/templates/import/preview',
+        body: preview([item({})]),
+      },
+    ]);
+    const dialog = await openDialog();
+    await within(dialog).findByText('Счёт');
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Источник данных «Склад»: Счёт' }),
+    ).toHaveTextContent('Склад');
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Загрузить' })).toBeEnabled(),
+    );
   });
 
   it('источника нет по имени → «Загрузить» неактивна, пока не выбран (Review Focus 5)', async () => {
@@ -120,7 +227,7 @@ describe('ImportDialog', () => {
       {
         method: 'POST',
         path: '/api/templates/import/preview',
-        body: preview([item({ datasourceMatch: null })]),
+        body: preview([item({ datasources: [archiveDatasource({ match: null })] })]),
       },
     ]);
     const dialog = await openDialog();
@@ -128,7 +235,7 @@ describe('ImportDialog', () => {
     const apply = within(dialog).getByRole('button', { name: 'Загрузить' });
     expect(apply).toBeDisabled();
     await pickOption(
-      within(dialog).getByRole('combobox', { name: /Источник данных: Счёт/ }),
+      within(dialog).getByRole('combobox', { name: /Источник данных «Склад»: Счёт/ }),
       'Продажи',
     );
     await waitFor(() => expect(apply).toBeEnabled());
@@ -199,7 +306,7 @@ describe('ImportDialog', () => {
       {
         index: 0,
         action: 'update',
-        datasourceId: DS1,
+        datasourceMap: { Склад: DS1 },
         targetId: T2,
         targetUpdatedAt: '2026-10-01T10:00:00Z',
       },
@@ -281,7 +388,11 @@ describe('ImportDialog', () => {
         { id: T1, name: 'Счёт', updatedAt: '2026-10-09T10:00:00.000001Z', lockedBy: null },
       ],
     });
-    const C = item({ index: 2, name: 'Накладная', datasourceMatch: null });
+    const C = item({
+      index: 2,
+      name: 'Накладная',
+      datasources: [archiveDatasource({ match: null })],
+    });
     let previews = 0;
     const { calls } = mockApi([
       ...base,
@@ -325,7 +436,7 @@ describe('ImportDialog', () => {
     await userEvent.click(actOptions[1]!);
     await pickOption(within(dialog).getByRole('combobox', { name: /Действие: Счёт/ }), 'копия');
     await pickOption(
-      within(dialog).getByRole('combobox', { name: /Источник данных: Накладная/ }),
+      within(dialog).getByRole('combobox', { name: /Источник данных «Склад»: Накладная/ }),
       'Продажи',
     );
     const apply = within(dialog).getByRole('button', { name: 'Загрузить' });
@@ -349,7 +460,7 @@ describe('ImportDialog', () => {
     expect(within(dialog).getByText(/«копия» больше недоступно/)).toBeInTheDocument();
     // «Накладная»: выбранный источник сохранён.
     expect(
-      within(dialog).getByRole('combobox', { name: /Источник данных: Накладная/ }),
+      within(dialog).getByRole('combobox', { name: /Источник данных «Склад»: Накладная/ }),
     ).toHaveTextContent('Продажи');
     await userEvent.click(apply);
     await waitFor(() =>
@@ -360,12 +471,12 @@ describe('ImportDialog', () => {
       {
         index: 0,
         action: 'update',
-        datasourceId: DS1,
+        datasourceMap: { Склад: DS1 },
         targetId: T2,
         targetUpdatedAt: '2026-10-10T12:00:00.000001Z',
       },
-      { index: 1, action: 'create', datasourceId: DS1 },
-      { index: 2, action: 'create', datasourceId: DS2 },
+      { index: 1, action: 'create', datasourceMap: { Склад: DS1 } },
+      { index: 2, action: 'create', datasourceMap: { Склад: DS2 } },
     ]);
   });
 

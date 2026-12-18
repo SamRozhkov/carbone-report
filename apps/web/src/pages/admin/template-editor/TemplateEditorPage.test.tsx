@@ -32,6 +32,23 @@ describe('TemplateEditorPage', () => {
     expect(await screen.findByRole('button', { name: 'Загрузить PDF' })).toBeInTheDocument();
   });
 
+  it('показывает ошибку загрузки подключений на вкладках «Данные» и «Параметры»', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      {
+        path: '/api/datasources/options',
+        status: 503,
+        body: { error: { code: 'UNAVAILABLE', message: 'Список подключений недоступен' } },
+      },
+    ]);
+    renderRoute('/admin/templates/t1?tab=data');
+
+    expect(await screen.findByText('Список подключений недоступен')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Параметры' }));
+    expect(screen.getByText('Список подключений недоступен')).toBeInTheDocument();
+  });
+
   it('возврат на вкладку «Документ» посылает resize, редактор остаётся смонтированным', async () => {
     const { calls } = mockApi([
       adminMe,
@@ -143,6 +160,7 @@ describe('TemplateEditorPage', () => {
       ).toHaveLength(2),
     );
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
+    expect(calls.filter((c) => c.path === '/api/datasources/options')).toHaveLength(1);
   });
 
   it('страница открыта на «Настройках»: блокировка не берётся, замена файла без holder', async () => {

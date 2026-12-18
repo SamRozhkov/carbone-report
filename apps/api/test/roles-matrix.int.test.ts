@@ -175,7 +175,7 @@ const ROUTES: Route[] = [
     ok: 200,
     send: (id, c) =>
       json('PUT', `/api/templates/${id}/queries`, c, [
-        { key: 'rows', mode: 'list', sql: 'select 1' },
+        { key: 'rows', mode: 'list', sql: 'select 1', datasourceId: dsId },
       ]),
   },
   {

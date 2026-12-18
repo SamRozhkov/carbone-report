@@ -1,4 +1,4 @@
-import type { ParamsInput, TemplateAdminDetails, TemplateParam } from '@carbone-reports/shared';
+import type { ParamsInput, TemplateAdminDetails, TemplateParamDto } from '@carbone-reports/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { initialValues } from '../../../lib/params';
 import { useStoredState } from '../../../lib/storage';
@@ -13,7 +13,7 @@ export function applyTemplate(queryClient: QueryClient, t: TemplateAdminDetails)
 
 export function useTestParams(
   templateId: string,
-  params: TemplateParam[],
+  params: TemplateParamDto[],
 ): [ParamsInput, (v: ParamsInput) => void] {
   const [stored, setStored] = useStoredState<ParamsInput>(`cr-test-params-${templateId}`, {});
   const values: ParamsInput = { ...initialValues(params) };

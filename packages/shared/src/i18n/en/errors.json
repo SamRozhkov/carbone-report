@@ -37,7 +37,7 @@
   },
   "datasource": {
     "passwordRequired": "password is required",
-    "inUse": "the data source is used by templates",
+    "inUse": "the data source is used by templates, queries or parameters",
     "certFailed": "certificate verification failed: {{message}}",
     "connectFailed": "could not connect to data source “{{name}}”",
     "connectionLost": "connection to data source “{{name}}” was lost"

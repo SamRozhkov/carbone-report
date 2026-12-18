@@ -45,7 +45,11 @@ export type ImportDeps = Pick<AppDeps, 'db' | 'storage'>;
 
 type Log = { warn: (obj: object, msg: string) => void };
 
-const toTemplateParam = ({ sortOrder: _, ...p }: TransferParam): TemplateParam => p;
+/** Параметр манифеста → строка `template_params`: имя подключения заменяется выбранным локальным id. */
+const toTemplateParam = (
+  { sortOrder: _, datasource: __, ...p }: TransferParam,
+  datasourceId: string | null,
+): TemplateParam => ({ ...p, datasourceId: datasourceId ?? undefined });
 
 /**
  * Настройки PDF из выгрузки. Выгрузки до 2.14.0 (без языка отчёта) записывали прежний формат
@@ -63,7 +67,8 @@ function legacyPageFormat(t: TransferTemplate): PdfOptions {
  * умолчанию. Тексты — на языке locale (идут в ответ предпросмотра).
  */
 export function paramErrors(params: TransferParam[], locale: Locale = 'ru'): string[] {
-  const defs = params.map(toTemplateParam);
+  // Граф ссылок и значения по умолчанию подключение не проверяют — id не важен.
+  const defs = params.map((p) => toTemplateParam(p, null));
   const out: string[] = [];
   for (const check of [orderParams, checkParamDefaults]) {
     try {
@@ -110,18 +115,38 @@ export function planImport(
 ): ImportPreviewItem[] {
   return manifest.templates.map((t, index) => {
     const sameName = lookup.templatesByName.get(t.name) ?? [];
-    const ds = lookup.datasourcesByName.get(t.datasource.name) ?? [];
     const categoryExists =
       t.category === null || lookup.categoriesByLower.has(t.category.toLowerCase());
+    // Подключения шаблона: подключение по умолчанию + имена из запросов и параметров (v2).
+    // Архивы v1 нормализованы (datasource null у всех) — здесь остаётся одно имя.
+    const dsNames: string[] = [];
+    const pushDs = (n: string | null) => {
+      if (n !== null && !dsNames.includes(n)) dsNames.push(n);
+    };
+    pushDs(t.datasource.name);
+    for (const q of t.queries) pushDs(q.datasource);
+    for (const p of t.params) pushDs(p.datasource);
+    // Настройки подключения в архиве есть только у администратора (host задан).
+    const connectionOf = (name: string) => {
+      if (name === t.datasource.name) return t.datasource.host !== undefined ? t.datasource : null;
+      const extra = t.extraDatasources?.find((d) => d.name === name);
+      return extra && extra.host !== undefined ? extra : null;
+    };
     return {
       index,
       name: t.name,
       description: t.description,
       fileExt: t.fileExt,
       existing: sameName,
-      datasource: t.datasource,
-      // Несколько источников с одним именем — неоднозначно: пусть выберет администратор.
-      datasourceMatch: ds.length === 1 ? ds[0]! : null,
+      datasources: dsNames.map((name) => {
+        // Несколько источников с одним именем — неоднозначно: пусть выберет администратор.
+        const local = lookup.datasourcesByName.get(name) ?? [];
+        return {
+          name,
+          match: local.length === 1 ? local[0]! : null,
+          connection: connectionOf(name),
+        };
+      }),
       category: t.category,
       categoryExists,
       // Категории создаёт только администратор (§43.3).
@@ -147,7 +172,8 @@ export interface ResolvedDecision {
   action: ImportAction;
   /** Итоговое имя шаблона. */
   name: string;
-  datasourceId: string | null;
+  /** Локальный id для каждого имени подключения архива (имя → id). */
+  datasourceMap: Record<string, string>;
   /** Обновляемый шаблон (`update`). */
   targetId: string | null;
   /** `updatedAt` обновляемого шаблона, как его видел администратор в предпросмотре. */
@@ -191,16 +217,23 @@ export function resolveDecisions(
         index: item.index,
         action: 'skip',
         name: item.name,
-        datasourceId: null,
+        datasourceMap: {},
         targetId: null,
         targetUpdatedAt: null,
       };
     }
     if (item.errors.length)
       throw importInvalid('import.templateError', { template, message: item.errors[0]! });
-    if (!d.datasourceId) throw badRequest('import.datasourceRequired', { template });
-    if (!ctx.datasourceIds.has(d.datasourceId))
-      throw conflict('import.datasourceGone', { template });
+    // Каждому имени подключения архива — выбранный локальный источник.
+    const map = d.datasourceMap ?? {};
+    for (const ref of item.datasources) {
+      const id = map[ref.name];
+      if (!id) throw badRequest('import.datasourceRequired', { template, name: ref.name });
+      if (!ctx.datasourceIds.has(id)) throw conflict('import.datasourceGone', { template });
+    }
+    for (const id of Object.values(map)) {
+      if (!ctx.datasourceIds.has(id)) throw conflict('import.datasourceGone', { template });
+    }
     let name = item.name;
     let targetId: string | null = null;
     if (d.action === 'create') {
@@ -225,7 +258,7 @@ export function resolveDecisions(
       index: item.index,
       action: d.action,
       name,
-      datasourceId: d.datasourceId,
+      datasourceMap: map,
       targetId,
       targetUpdatedAt: targetId ? d.targetUpdatedAt! : null,
     };
@@ -261,7 +294,18 @@ async function loadLookup(
     db
       .select({ id: datasources.id, name: datasources.name })
       .from(datasources)
-      .where(inArray(datasources.name, [...new Set(ts.map((t) => t.datasource.name))])),
+      .where(
+        inArray(datasources.name, [
+          ...new Set(
+            ts.flatMap((t) => {
+              const names = [t.datasource.name];
+              for (const q of t.queries) if (q.datasource !== null) names.push(q.datasource);
+              for (const p of t.params) if (p.datasource !== null) names.push(p.datasource);
+              return names;
+            }),
+          ),
+        ]),
+      ),
     groupNames.length
       ? db
           .select({ id: groups.id, name: groups.name })
@@ -365,7 +409,7 @@ export async function applyImport(
   const lookup = await loadLookup(deps, manifest, actor);
   const plan = planImport(manifest, lookup, actor, locale);
 
-  const wantedDs = [...new Set(decisions.flatMap((d) => (d.datasourceId ? [d.datasourceId] : [])))];
+  const wantedDs = [...new Set(decisions.flatMap((d) => Object.values(d.datasourceMap ?? {})))];
   const [dsRows, nameRows] = await Promise.all([
     wantedDs.length
       ? db.select({ id: datasources.id }).from(datasources).where(inArray(datasources.id, wantedDs))
@@ -446,7 +490,7 @@ export async function applyImport(
         const data = files[r.index]!;
         const meta = {
           description: t.description,
-          datasourceId: r.datasourceId!,
+          datasourceId: r.datasourceMap[t.datasource.name]!,
           fileExt: t.fileExt,
           defaultOutput: t.defaultOutput,
           public: t.public,
@@ -511,12 +555,26 @@ export async function applyImport(
             .values(groupIds.map((groupId) => ({ templateId: id, groupId })));
         }
         if (t.queries.length) {
-          await tx.insert(templateQueries).values(t.queries.map((q) => ({ ...q, templateId: id })));
+          await tx.insert(templateQueries).values(
+            // Имя подключения (null — подключение шаблона) заменяется выбранным локальным id;
+            // архивы v1 нормализованы тем же правилом.
+            t.queries.map((q) => ({
+              key: q.key,
+              sql: q.sql,
+              mode: q.mode,
+              sortOrder: q.sortOrder,
+              templateId: id,
+              datasourceId: r.datasourceMap[q.datasource ?? t.datasource.name]!,
+            })),
+          );
         }
         if (t.params.length) {
           await tx.insert(templateParams).values(
             t.params.map((p) => ({
-              ...toTemplateParam(p),
+              ...toTemplateParam(
+                p,
+                p.type === 'query' ? r.datasourceMap[p.datasource ?? t.datasource.name]! : null,
+              ),
               sortOrder: p.sortOrder,
               templateId: id,
             })),

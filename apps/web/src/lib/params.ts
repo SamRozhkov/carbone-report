@@ -5,19 +5,24 @@ export function isEmptyParam(v: ParamValue | undefined): boolean {
   return v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 }
 
-function initialValue(p: TemplateParam): ParamValue {
+function initialValue(p: Pick<TemplateParam, 'defaultValue' | 'multiple' | 'type'>): ParamValue {
   const v = p.defaultValue;
   if (Array.isArray(v)) return [...v];
   if (p.multiple && v !== null && typeof v !== 'boolean') return [v];
   return v ?? (p.type === 'boolean' ? false : null);
 }
 
-export function initialValues(params: TemplateParam[]): ParamsInput {
+export function initialValues(
+  params: Pick<TemplateParam, 'name' | 'defaultValue' | 'multiple' | 'type'>[],
+): ParamsInput {
   return Object.fromEntries(params.map((p) => [p.name, initialValue(p)]));
 }
 
 /** Значения только для объявленных параметров (устаревшие ключи не уходят на сервер). */
-export function pickParams(params: TemplateParam[], values: ParamsInput): ParamsInput {
+export function pickParams(
+  params: Pick<TemplateParam, 'name'>[],
+  values: ParamsInput,
+): ParamsInput {
   return Object.fromEntries(
     params.map((p) => {
       const v = Object.hasOwn(values, p.name) ? (values[p.name] ?? null) : null;

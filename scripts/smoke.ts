@@ -180,7 +180,7 @@ async function main() {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify([
-          { key: 'company', mode: 'single', sql: "select 'ООО Ромашка' as name" },
+          { key: 'company', mode: 'single', sql: "select 'ООО Ромашка' as name", datasourceId },
         ]),
       }),
     );

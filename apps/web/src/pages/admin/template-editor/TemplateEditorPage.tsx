@@ -56,6 +56,11 @@ export function TemplateEditorPage() {
     (!!template.data && !('queries' in template.data)) ||
     (template.error instanceof ApiRequestError && template.error.status === 403);
   const tpl = forbidden ? undefined : template.data;
+  const datasources = useQuery({
+    queryKey: ['datasources', 'options'],
+    queryFn: api.datasources.options,
+    enabled: !!tpl,
+  });
   const [testParams, setTestParams] = useTestParams(id, tpl?.params ?? []);
   const [previewData, setPreviewData] = usePreviewData(id);
 
@@ -104,6 +109,7 @@ export function TemplateEditorPage() {
   };
   const tabProps = {
     template: tpl,
+    datasources: datasources.data ?? [],
     testParams,
     onTestParams: setTestParams,
     previewData,
@@ -169,6 +175,14 @@ export function TemplateEditorPage() {
           />
         </div>
       )}
+      {(tab === 'data' || tab === 'params') && datasources.error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorAlert
+            error={datasources.error}
+            title={t('editor:settings.datasourcesLoadFailed')}
+          />
+        </div>
+      )}
       <TabProvider value={tab} onUpdate={selectTab}>
         <TabList>
           {TABS.map((id) => (
@@ -188,10 +202,15 @@ export function TemplateEditorPage() {
         {tab === 'data' && <DataTab {...tabProps} />}
         {tab === 'charts' && <ChartsTab {...tabProps} />}
         {tab === 'pdf' && <PdfTab template={tpl} />}
-        {tab === 'params' && <ParamsTab template={tpl} />}
+        {tab === 'params' && <ParamsTab template={tpl} datasources={tabProps.datasources} />}
         {tab === 'preview' && <PreviewTab {...tabProps} />}
         {tab === 'settings' && (
-          <SettingsTab template={tpl} holder={documentVisited ? lock.holder : undefined} />
+          <SettingsTab
+            template={tpl}
+            datasources={tabProps.datasources}
+            datasourcesError={datasources.error}
+            holder={documentVisited ? lock.holder : undefined}
+          />
         )}
       </div>
     </>

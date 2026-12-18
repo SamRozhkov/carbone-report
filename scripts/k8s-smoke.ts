@@ -241,7 +241,7 @@ await step('отчёт: PDF и DOCX через OnlyOffice', async () => {
   const tpl = await json<{ id: string }>(up, 201);
   await json(
     await call('PUT', `/api/templates/${tpl.id}/queries`, [
-      { key: 'company', mode: 'single', sql: "select 'ООО Ромашка' as name" },
+      { key: 'company', mode: 'single', sql: "select 'ООО Ромашка' as name", datasourceId: ds.id },
     ]),
     200,
   );

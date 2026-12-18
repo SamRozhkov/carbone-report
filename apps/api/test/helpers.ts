@@ -306,6 +306,14 @@ export async function loginAs(t: TestApp, role: Role): Promise<{ cookie: string;
   return { cookie, user: user! };
 }
 
+/** Подстановка подключения шаблона запросам без своего (как до нескольких подключений на шаблон). */
+function withTemplateDatasource<T extends { datasourceId?: string }>(
+  items: T[],
+  datasourceId: string,
+): T[] {
+  return items.map((x) => ({ ...x, datasourceId: x.datasourceId ?? datasourceId }));
+}
+
 export async function createTemplate(
   t: TestApp,
   cookie: string,
@@ -327,7 +335,7 @@ export async function createTemplate(
       method: 'PUT',
       url: `/api/templates/${id}/queries`,
       headers: { cookie },
-      payload: opts.queries,
+      payload: withTemplateDatasource(opts.queries, datasourceId),
     });
   }
   if (opts.params) {
@@ -335,7 +343,10 @@ export async function createTemplate(
       method: 'PUT',
       url: `/api/templates/${id}/params`,
       headers: { cookie },
-      payload: opts.params,
+      // SQL-параметры по умолчанию выполняются в подключении шаблона.
+      payload: opts.params.map((p) =>
+        p.type === 'query' && !p.datasourceId ? { ...p, datasourceId } : p,
+      ),
     });
   }
   return id;

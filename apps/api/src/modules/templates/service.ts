@@ -105,7 +105,7 @@ export async function loadTemplateQueries(db: Db | DbTx, id: string): Promise<Te
     .from(templateQueries)
     .where(eq(templateQueries.templateId, id))
     .orderBy(asc(templateQueries.sortOrder));
-  return qs.map((q) => ({ key: q.key, sql: q.sql, mode: q.mode }));
+  return qs.map((q) => ({ key: q.key, sql: q.sql, mode: q.mode, datasourceId: q.datasourceId }));
 }
 
 export async function loadTemplateCharts(db: Db | DbTx, id: string): Promise<TemplateChart[]> {
@@ -168,6 +168,7 @@ export async function loadTemplateFull(db: Db, id: string): Promise<TemplateFull
       defaultValue: p.defaultValue ?? null,
       options: p.options ?? null,
       sql: p.sql,
+      ...(p.datasourceId ? { datasourceId: p.datasourceId } : {}),
       multiple: p.multiple,
     })),
     charts,
@@ -210,7 +211,12 @@ export const toSummary = (
 });
 
 function toParamDto(p: TemplateParam, withSql: boolean): TemplateParamDto {
-  return { ...p, sql: withSql ? p.sql : null, dependsOn: paramRefs(p) };
+  return {
+    ...p,
+    sql: withSql ? p.sql : null,
+    datasourceId: withSql ? (p.datasourceId ?? null) : null,
+    dependsOn: paramRefs(p),
+  };
 }
 
 /** Карточка для пользователя: SQL параметров скрыт, зависимости (dependsOn) — нет. */

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { datasources, templates } from '../src/db/schema';
+import { datasources, templateQueries, templates } from '../src/db/schema';
 import { decryptSecret } from '../src/lib/crypto';
 import {
   createSourceDatabase,
@@ -204,6 +204,53 @@ describe('datasources', () => {
       headers: { cookie: admin },
     });
     expect(del.statusCode).toBe(409);
+  });
+
+  it('удаление источника, используемого только запросом → 409', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: body(),
+    });
+    const id = created.json().id;
+    const other = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: { ...body(), name: 'Склад 2' },
+    });
+    const [tpl] = await t.deps.db
+      .insert(templates)
+      .values({
+        name: 'T',
+        datasourceId: id,
+        fileExt: 'docx',
+        filePath: 'templates/q.docx',
+        docKey: 'k2',
+      })
+      .returning();
+    // Запрос создан в подключении шаблона, затем шаблон переведён на другое:
+    // первое подключение использует только запрос.
+    await t.deps.db.insert(templateQueries).values({
+      templateId: tpl!.id,
+      key: 'q',
+      sql: 'select 1',
+      mode: 'list',
+      datasourceId: id,
+      sortOrder: 0,
+    });
+    await t.deps.db
+      .update(templates)
+      .set({ datasourceId: other.json().id })
+      .where(eq(templates.id, tpl!.id));
+    const del = await t.app.inject({
+      method: 'DELETE',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+    });
+    expect(del.statusCode).toBe(409);
+    expect(del.json().error).toMatchObject({ code: 'CONFLICT' });
   });
 
   it('удаление несуществующего → 404', async () => {

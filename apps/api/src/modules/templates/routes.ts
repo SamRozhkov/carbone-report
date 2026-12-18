@@ -605,6 +605,7 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
         req.body.map((q) => q.key),
         'template.queryKeyDuplicate',
       );
+      for (const q of req.body) await ensureDatasource(q.datasourceId);
       await db.transaction(async (tx) => {
         // Проверка графиков — под блокировкой строки: параллельный PUT …/charts ждёт.
         await lockTemplate(tx, row.id);
@@ -638,6 +639,7 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
       );
       orderParams(req.body); // только проверка графа; порядок хранения не меняется
       checkParamDefaults(req.body);
+      for (const p of req.body) if (p.type === 'query') await ensureDatasource(p.datasourceId!);
       await db.transaction(async (tx) => {
         await tx.delete(templateParams).where(eq(templateParams.templateId, row.id));
         if (req.body.length) {

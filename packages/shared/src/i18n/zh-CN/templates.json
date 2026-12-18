@@ -67,7 +67,7 @@
     "targetAria": "要更新的模板：{{name}}",
     "targetUpdatedAt": "修改于 {{date}}",
     "updateNote": "文件、查询、参数、访问用户组、类别、“所有人可用”设置和数据源将被压缩包中的数据替换",
-    "datasourceAria": "数据源：{{name}}",
+    "datasourceAria": "数据源“{{datasource}}”：{{name}}",
     "chooseDatasource": "选择数据源",
     "inArchive": "压缩包中：“{{name}}”——{{problem}}",
     "inArchiveHost": "压缩包中：“{{name}}”（{{host}}）——{{problem}}",

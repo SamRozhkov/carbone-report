@@ -188,9 +188,8 @@ async function runExport(
   const { db } = deps;
   const uniqueIds = [...new Set(ids.map((id) => id.toLowerCase()))];
   const rows = await db
-    .select({ row: templates, ds: datasources, category: categories.name })
+    .select({ row: templates, category: categories.name })
     .from(templates)
-    .innerJoin(datasources, eq(datasources.id, templates.datasourceId))
     .leftJoin(categories, eq(categories.id, templates.categoryId))
     .where(inArray(templates.id, uniqueIds));
   const byId = new Map(rows.map((r) => [r.row.id, r]));
@@ -228,6 +227,20 @@ async function runExport(
       .orderBy(asc(templateAttachments.sortOrder), asc(templateAttachments.createdAt)),
   ]);
 
+  // Все подключения, задействованные выгрузкой: подключение по умолчанию шаблонов + запросы и SQL-параметры.
+  const dsIds = new Set<string>();
+  for (const { row } of byId.values()) dsIds.add(row.datasourceId);
+  for (const q of qs) dsIds.add(q.datasourceId);
+  for (const p of ps) if (p.type === 'query' && p.datasourceId !== null) dsIds.add(p.datasourceId);
+  const dsRows =
+    dsIds.size > 0
+      ? await db
+          .select()
+          .from(datasources)
+          .where(inArray(datasources.id, [...dsIds]))
+      : [];
+  const dsById = new Map(dsRows.map((d) => [d.id, d]));
+
   // Архив с одинаковыми названиями не загрузится (§33.2): сообщаем сразу.
   const seenNames = new Set<string>();
   for (const { row } of byId.values()) {
@@ -239,7 +252,8 @@ async function runExport(
   const items: ArchiveItem[] = [];
   let total = 0;
   for (const id of uniqueIds) {
-    const { row, ds, category } = byId.get(id)!;
+    const { row, category } = byId.get(id)!;
+    const ds = dsById.get(row.datasourceId)!;
     const data = await templateFileRef(deps as AppDeps, row).read();
     total += data.length;
     // Файлы кладутся без сжатия: если они одни не помещаются в архив, дальше не читаем.
@@ -263,6 +277,17 @@ async function runExport(
       attachmentData.push(buf);
     }
 
+    const itemDsIds = [
+      ...qs.filter((q) => q.templateId === id).map((q) => q.datasourceId),
+      ...ps
+        .filter((p) => p.templateId === id && p.type === 'query' && p.datasourceId !== null)
+        .map((p) => p.datasourceId!),
+    ];
+    // Прочие задействованные подключения — в порядке первого появления, без повторов.
+    const extraIds = itemDsIds.filter(
+      (dId, i) => dId !== row.datasourceId && itemDsIds.indexOf(dId) === i,
+    );
+
     items.push({
       data,
       attachments: attachmentData,
@@ -284,6 +309,23 @@ async function runExport(
               sslMode: ds.sslMode,
             }
           : { name: ds.name },
+        ...(extraIds.length
+          ? {
+              extraDatasources: extraIds.map((dId) => {
+                const d = dsById.get(dId)!;
+                return withConnection
+                  ? {
+                      name: d.name,
+                      host: d.host,
+                      port: d.port,
+                      database: d.database,
+                      username: d.username,
+                      sslMode: d.sslMode,
+                    }
+                  : { name: d.name };
+              }),
+            }
+          : {}),
         queries: qs
           .filter((q) => q.templateId === id)
           .map((q): TransferQuery => ({
@@ -291,6 +333,9 @@ async function runExport(
             sql: q.sql,
             mode: q.mode,
             sortOrder: q.sortOrder,
+            // null — подключение шаблона: совместимость с архивами, где выбора не было.
+            datasource:
+              q.datasourceId === row.datasourceId ? null : dsById.get(q.datasourceId)!.name,
           })),
         params: ps
           .filter((p) => p.templateId === id)
@@ -304,6 +349,10 @@ async function runExport(
             sql: p.sql,
             multiple: p.multiple,
             sortOrder: p.sortOrder,
+            datasource:
+              p.type === 'query' && p.datasourceId !== null && p.datasourceId !== row.datasourceId
+                ? dsById.get(p.datasourceId)!.name
+                : null,
           })),
         charts: cs
           .filter((c) => c.templateId === id)

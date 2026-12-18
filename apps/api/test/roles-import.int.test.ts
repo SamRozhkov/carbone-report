@@ -88,7 +88,7 @@ async function groupIdsOf(id: string): Promise<string[]> {
 const decision = (over: Partial<ImportDecision> = {}): ImportDecision => ({
   index: 0,
   action: 'create',
-  datasourceId: dsId,
+  datasourceMap: { Учёт: dsId },
   targetId: null,
   targetUpdatedAt: null,
   ...over,
@@ -262,7 +262,9 @@ describe('выгрузка редактором: источник без нас�
       const p = await preview(cookie, zip);
       expect(p.statusCode, p.body).toBe(200);
       const item = (p.json() as ImportPreview).templates[0]!;
-      expect(item).toMatchObject({ datasource: { name: 'Учёт' }, datasourceMatch: dsId });
+      expect(item).toMatchObject({
+        datasources: [{ name: 'Учёт', match: dsId, connection: null }],
+      });
       expect(item.errors).toEqual([]);
       const r = await apply(cookie, zip, [decision({ action: 'copy' })]);
       expect(r.statusCode, r.body).toBe(200);

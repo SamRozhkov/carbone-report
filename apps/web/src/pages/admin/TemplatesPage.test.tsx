@@ -294,15 +294,20 @@ describe('TemplatesPage: язык интерфейса', () => {
               description: '',
               fileExt: 'docx',
               existing: [],
-              datasource: {
-                name: 'Sales',
-                host: 'db',
-                port: 5432,
-                database: 'wh',
-                username: 'ro',
-                sslMode: 'disable',
-              },
-              datasourceMatch: null,
+              datasources: [
+                {
+                  name: 'Sales',
+                  match: null,
+                  connection: {
+                    name: 'Sales',
+                    host: 'db',
+                    port: 5432,
+                    database: 'wh',
+                    username: 'ro',
+                    sslMode: 'disable',
+                  },
+                },
+              ],
               category: 'Finance',
               categoryExists: false,
               categorySkipped: false,
@@ -324,15 +329,15 @@ describe('TemplatesPage: язык интерфейса', () => {
       new File(['PK'], 'a.crt.zip'),
     );
     expect(await within(dialog).findByText('Invoice')).toBeInTheDocument();
-    for (const name of ['Vorlage', 'Aktion', 'Datenquelle'])
+    for (const name of ['Vorlage', 'Aktion', 'Datenquellen'])
       expect(within(dialog).getByRole('columnheader', { name })).toBeInTheDocument();
     expect(
       within(dialog).getByText('Fehlende Gruppen: Accounting — der Zugriff wird nicht gewährt'),
     ).toBeInTheDocument();
     expect(within(dialog).getByText('Die Kategorie „Finance“ wird angelegt')).toBeInTheDocument();
-    expect(
-      within(dialog).getByText('Im Archiv: „Sales“ (db) — in dieser Umgebung nicht gefunden'),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Sales')).toBeInTheDocument();
+    expect(within(dialog).getByText('db:5432/wh · ro')).toBeInTheDocument();
+    expect(within(dialog).getByText('in dieser Umgebung nicht gefunden')).toBeInTheDocument();
     expect(within(dialog).getByText(/^Das PDF-Passwort wird nicht übernommen/)).toBeInTheDocument();
     expect(within(dialog).getByText(/^App-Version im Archiv: 2\.13\.0/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Importieren' })).toBeDisabled();

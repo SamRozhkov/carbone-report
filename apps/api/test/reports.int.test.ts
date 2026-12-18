@@ -112,8 +112,9 @@ beforeAll(async () => {
         key: 'orders',
         mode: 'list',
         sql: 'select id, total from orders where created >= :from order by id',
+        datasourceId: dsId,
       },
-      { key: 'company', mode: 'single', sql: 'select name from company' },
+      { key: 'company', mode: 'single', sql: 'select name from company', datasourceId: dsId },
     ],
     params: [
       {
@@ -256,7 +257,7 @@ describe('генерация', () => {
   it('ошибка SQL → 400 и запись со status=error', async () => {
     const bad = await createTemplate(t, admin, dsId, {
       public: true,
-      queries: [{ key: 'x', mode: 'list', sql: 'select nope from orders' }],
+      queries: [{ key: 'x', mode: 'list', sql: 'select nope from orders', datasourceId: dsId }],
     });
     const r = await render(userA, bad, { params: {}, format: 'pdf' });
     expect(r.statusCode).toBe(400);
@@ -437,7 +438,7 @@ describe('недоступный источник', () => {
     });
     const dead = await createTemplate(t, admin, ds.json().id, {
       public: true,
-      queries: [{ key: 'q', mode: 'list', sql: 'select 1 as a' }],
+      queries: [{ key: 'q', mode: 'list', sql: 'select 1 as a', datasourceId: ds.json().id }],
     });
     const r = await render(userA, dead, { params: {}, format: 'pdf' });
     expect(r.statusCode).toBe(502);
@@ -660,7 +661,7 @@ describe('общий срок формирования отчёта', () => {
   it('медленный Carbone → 504 до 1,5 с и запуск со status=error', async () => {
     const id = await createTemplate(s, sAdmin, sDs, {
       public: true,
-      queries: [{ key: 'q', mode: 'list', sql: 'select id from t' }],
+      queries: [{ key: 'q', mode: 'list', sql: 'select id from t', datasourceId: sDs }],
     });
     const started = Date.now();
     const r = await renderIn(id);
@@ -678,7 +679,7 @@ describe('общий срок формирования отчёта', () => {
   it('медленный SQL (sleep_for(2), QUERY_TIMEOUT_MS=30000) → 504 до 1,5 с и запуск со status=error', async () => {
     const id = await createTemplate(s, sAdmin, sDs, {
       public: true,
-      queries: [{ key: 'slow', mode: 'list', sql: 'select sleep_for(2)' }],
+      queries: [{ key: 'slow', mode: 'list', sql: 'select sleep_for(2)', datasourceId: sDs }],
     });
     const started = Date.now();
     const r = await renderIn(id);
@@ -723,8 +724,8 @@ describe('общий срок формирования отчёта', () => {
     const id = await createTemplate(s, sAdmin, sDs, {
       public: true,
       queries: [
-        { key: 'a', mode: 'list', sql: 'select sleep_for(0.6)' },
-        { key: 'b', mode: 'list', sql: 'select sleep_for(0.6)' },
+        { key: 'a', mode: 'list', sql: 'select sleep_for(0.6)', datasourceId: sDs },
+        { key: 'b', mode: 'list', sql: 'select sleep_for(0.6)', datasourceId: sDs },
       ],
     });
     const r = await renderIn(id);
@@ -755,7 +756,7 @@ describe('общий срок формирования отчёта', () => {
 
   it('preview: медленный SQL → 504 до 1,5 с', async () => {
     const id = await createTemplate(s, sAdmin, sDs, {
-      queries: [{ key: 'slow', mode: 'list', sql: 'select sleep_for(2)' }],
+      queries: [{ key: 'slow', mode: 'list', sql: 'select sleep_for(2)', datasourceId: sDs }],
     });
     const started = Date.now();
     const r = await s.app.inject({

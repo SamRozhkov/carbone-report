@@ -20,24 +20,42 @@ const ruMessage = (i: { message: string; params?: Record<string, unknown> }) =>
     : i.message;
 
 describe('TemplateQuery', () => {
+  const ds = { datasourceId: crypto.randomUUID() };
   it('принимает корректный ключ', () => {
-    expect(TemplateQuery.parse({ key: 'orders', sql: 'select 1', mode: 'list' }).key).toBe(
+    expect(TemplateQuery.parse({ key: 'orders', sql: 'select 1', mode: 'list', ...ds }).key).toBe(
       'orders',
     );
   });
   it('отклоняет зарезервированный ключ params', () => {
-    expect(TemplateQuery.safeParse({ key: 'params', sql: 'select 1', mode: 'list' }).success).toBe(
-      false,
-    );
+    expect(
+      TemplateQuery.safeParse({ key: 'params', sql: 'select 1', mode: 'list', ...ds }).success,
+    ).toBe(false);
   });
   it('отклоняет ключ __proto__', () => {
-    const r = TemplateQuery.safeParse({ key: '__proto__', sql: 'select 1', mode: 'list' });
+    const r = TemplateQuery.safeParse({ key: '__proto__', sql: 'select 1', mode: 'list', ...ds });
     expect(r.success).toBe(false);
     expect(ruMessage(r.error!.issues[0] as never)).toBe('зарезервированное имя');
   });
   it('отклоняет ключ с пробелом и ключ, начинающийся с цифры', () => {
-    expect(TemplateQuery.safeParse({ key: 'my key', sql: 'x', mode: 'list' }).success).toBe(false);
-    expect(TemplateQuery.safeParse({ key: '1abc', sql: 'x', mode: 'list' }).success).toBe(false);
+    expect(TemplateQuery.safeParse({ key: 'my key', sql: 'x', mode: 'list', ...ds }).success).toBe(
+      false,
+    );
+    expect(TemplateQuery.safeParse({ key: '1abc', sql: 'x', mode: 'list', ...ds }).success).toBe(
+      false,
+    );
+  });
+  it('TemplateQuery: datasourceId обязателен', () => {
+    expect(TemplateQuery.safeParse({ key: 'q', sql: 'select 1', mode: 'list' }).success).toBe(
+      false,
+    );
+    expect(
+      TemplateQuery.safeParse({
+        key: 'q',
+        sql: 'select 1',
+        mode: 'list',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -82,6 +100,7 @@ describe('TemplateParam', () => {
     required: false,
     defaultValue: null,
     options: null,
+    datasourceId: crypto.randomUUID(),
   };
   it('query требует непустой sql; options запрещены', () => {
     expect(TemplateParam.safeParse({ ...q, sql: 'select 1' }).success).toBe(true);
@@ -113,6 +132,42 @@ describe('TemplateParam', () => {
     expect(TemplateParam.safeParse({ ...q, sql: 'select 1', defaultValue: [1] }).success).toBe(
       false,
     );
+  });
+  it('параметр query: datasourceId обязателен; прочим типам запрещён', () => {
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: true,
+        defaultValue: null,
+        options: null,
+        sql: 'select 1',
+      }).success,
+    ).toBe(false);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: true,
+        defaultValue: null,
+        options: null,
+        sql: 'select 1',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'string',
+        required: true,
+        defaultValue: null,
+        options: null,
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(false);
   });
   it('ParamsInput принимает массивы скаляров, но не boolean в массиве', () => {
     expect(ParamsInput.parse({ ids: [1, 2], s: 'x' })).toEqual({ ids: [1, 2], s: 'x' });
@@ -229,14 +284,24 @@ describe('только чтение в схемах (§47.2)', () => {
   }) => r.error?.issues.map((i) => ({ path: i.path, message: i.message, params: i.params }));
 
   it('TemplateQuery: изменяющий SQL — issue у sql с found', () => {
-    const r = TemplateQuery.safeParse({ key: 'q', sql: 'update t set a = 1', mode: 'list' });
+    const r = TemplateQuery.safeParse({
+      key: 'q',
+      sql: 'update t set a = 1',
+      mode: 'list',
+      datasourceId: crypto.randomUUID(),
+    });
     expect(issueOf(r)).toEqual([
       { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'UPDATE' } },
     ]);
   });
 
   it('TemplateQuery: пустой SQL — только прежняя ошибка min(1), без второй', () => {
-    const r = TemplateQuery.safeParse({ key: 'q', sql: '   ', mode: 'list' });
+    const r = TemplateQuery.safeParse({
+      key: 'q',
+      sql: '   ',
+      mode: 'list',
+      datasourceId: crypto.randomUUID(),
+    });
     expect(r.success).toBe(false);
     expect(r.error!.issues.every((i) => i.message !== 'v:sql.readOnlyOnly')).toBe(true);
   });
@@ -251,6 +316,7 @@ describe('только чтение в схемах (§47.2)', () => {
       options: null,
       sql: "select nextval('s') as value",
       multiple: false,
+      datasourceId: crypto.randomUUID(),
     });
     expect(issueOf(r)).toEqual([
       { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'nextval' } },
@@ -267,6 +333,7 @@ describe('только чтение в схемах (§47.2)', () => {
       options: null,
       sql: ' ',
       multiple: false,
+      datasourceId: crypto.randomUUID(),
     });
     expect(r.error!.issues.map((i) => i.message)).toEqual(['v:param.sqlRequired']);
   });

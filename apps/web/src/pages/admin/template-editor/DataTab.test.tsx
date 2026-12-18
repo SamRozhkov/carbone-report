@@ -4,7 +4,7 @@ import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { changeLocale } from '../../../i18n';
-import { mockApi, renderWithProviders } from '../../../test/utils';
+import { mockApi, pickOption, renderWithProviders } from '../../../test/utils';
 import { DataTab } from './DataTab';
 import { adminTemplate } from '../../../test/fixtures';
 
@@ -21,8 +21,8 @@ const t = {
     },
   ],
   queries: [
-    { key: 'company', mode: 'single', sql: 'select 1 as name' },
-    { key: 'orders', mode: 'list', sql: 'select id from orders limit :limit' },
+    { key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' },
+    { key: 'orders', mode: 'list', sql: 'select id from orders limit :limit', datasourceId: 'd2' },
   ],
 } as TemplateAdminDetails;
 
@@ -32,9 +32,55 @@ const props = {
   onTestParams: () => {},
   previewData: null,
   onPreviewData: () => {},
+  datasources: [
+    { id: 'd1', name: 'Основная БД' },
+    { id: 'd2', name: 'Склад' },
+  ],
 };
 
 describe('DataTab', () => {
+  it('DataTab: у запроса выбор подключения', async () => {
+    const { calls } = mockApi([
+      {
+        method: 'PUT',
+        path: '/api/templates/t1/queries',
+        handler: ({ body }) => ({ body: { ...t, queries: body } }),
+      },
+    ]);
+    renderWithProviders(<DataTab {...props} />);
+    const datasource = await screen.findByRole('combobox', { name: 'Подключение' });
+    expect(datasource).toHaveTextContent('Основная БД');
+    await pickOption(datasource, 'Склад');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить запросы' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0]!.body as { datasourceId: string }[])[0]!.datasourceId).toBe('d2');
+  });
+
+  it('DataTab: новый запрос — с подключением шаблона', async () => {
+    const { calls } = mockApi([
+      {
+        method: 'PUT',
+        path: '/api/templates/t1/queries',
+        handler: ({ body }) => ({ body: { ...t, queries: body } }),
+      },
+    ]);
+    renderWithProviders(<DataTab {...props} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить запрос' }));
+    expect(screen.getByRole('combobox', { name: 'Подключение' })).toHaveTextContent('Основная БД');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить запросы' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toEqual([
+      { key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' },
+      {
+        key: 'orders',
+        mode: 'list',
+        sql: 'select id from orders limit :limit',
+        datasourceId: 'd2',
+      },
+      { key: 'query1', mode: 'list', sql: 'select 1', datasourceId: 'd1' },
+    ]);
+  });
+
   it('выполнение запроса с тестовыми параметрами и показ строк', async () => {
     const { calls } = mockApi([
       {
@@ -58,6 +104,7 @@ describe('DataTab', () => {
     expect(screen.getByText(/первые 50 строк/)).toBeInTheDocument();
     expect(calls[0]!.body).toEqual({
       sql: 'select id from orders limit :limit',
+      datasourceId: 'd2',
       params: { limit: 2 },
     });
   });
@@ -98,8 +145,13 @@ describe('DataTab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить запросы' }));
     await waitFor(() => expect(attempt).toBe(2));
     expect(calls.at(-1)!.body).toEqual([
-      { key: 'firm', mode: 'single', sql: 'select 2' },
-      { key: 'orders', mode: 'list', sql: 'select id from orders limit :limit' },
+      { key: 'firm', mode: 'single', sql: 'select 2', datasourceId: 'd1' },
+      {
+        key: 'orders',
+        mode: 'list',
+        sql: 'select id from orders limit :limit',
+        datasourceId: 'd2',
+      },
     ]);
   });
 
@@ -246,7 +298,16 @@ describe('DataTab на en', () => {
       description: 'Invoice for payment',
       params: [{ ...t.params[0]!, label: 'Limit' }],
     } as TemplateAdminDetails;
-    renderWithProviders(<DataTab {...props} template={latin} />);
+    renderWithProviders(
+      <DataTab
+        {...props}
+        template={latin}
+        datasources={[
+          { id: 'd1', name: 'Main DB' },
+          { id: 'd2', name: 'Warehouse' },
+        ]}
+      />,
+    );
     expect(await screen.findByText('Test parameters')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add query' })).toBeInTheDocument();
     expect(screen.getByText('Key (in the template — d.key)')).toBeInTheDocument();

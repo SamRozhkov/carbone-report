@@ -29,6 +29,27 @@ export interface QueryLimits {
 
 type Row = Record<string, unknown>;
 
+/** Резолвер подключений: id источника → пул и имя для ошибок (реализует deps.sources). */
+export interface SourceResolver {
+  get(id: string): Promise<{ pool: pg.Pool; name: string }>;
+}
+
+/**
+ * Стабильная глобальная группировка по datasourceId: порядок групп — по первому появлению,
+ * порядок пунктов внутри группы — исходный.
+ */
+export function groupBySource<T extends { datasourceId: string }>(
+  items: T[],
+): Array<{ datasourceId: string; items: T[] }> {
+  const byId = new Map<string, T[]>();
+  for (const item of items) {
+    const group = byId.get(item.datasourceId);
+    if (group) group.push(item);
+    else byId.set(item.datasourceId, [item]);
+  }
+  return [...byId.entries()].map(([datasourceId, group]) => ({ datasourceId, items: group }));
+}
+
 /** Чей SQL — начало текста ошибки: запрос шаблона или параметр со списком из запроса. */
 const queryWhat = (key: string) => text('sql.query', { key });
 
@@ -241,33 +262,40 @@ async function readAll(
 }
 
 export async function runQueries(
-  pool: pg.Pool,
-  sourceName: string,
+  sources: SourceResolver,
   queries: TemplateQuery[],
   params: Record<string, ParamValue>,
   limits: QueryLimits,
 ): Promise<QueryResult[]> {
   for (const q of queries) assertReadOnly(queryWhat(q.key), q.sql);
-  return withReadOnly(pool, sourceName, limits.timeoutMs, async (tx) => {
-    const results: QueryResult[] = [];
-    for (const q of queries) {
-      const limit = q.mode === 'single' ? 1 : limits.maxRows;
-      await tx.beforeQuery(limits.deadline, limits.timeoutMs);
-      const what = queryWhat(q.key);
-      const r = await readQuery(tx.client, what, q.sql, params, limit, limits.deadline);
-      // Сначала guard: попытка выйти из транзакции или снять таймаут обнаруживается всегда.
-      await tx.guard(what);
-      limits.deadline?.check();
-      if (q.mode === 'list' && r.truncated) {
-        throw new AppError('TOO_MANY_ROWS', 400, {
-          key: 'sql.tooManyRows',
-          params: { key: q.key, count: limits.maxRows },
-        });
+  // Глобальная группировка: все запросы к одному источнику — в одной транзакции, группы
+  // последовательно по первому появлению. Результат собирается по исходному индексу запроса.
+  const results: QueryResult[] = new Array<QueryResult>(queries.length);
+  const groups = groupBySource(
+    queries.map((q, index) => ({ q, index, datasourceId: q.datasourceId })),
+  );
+  for (const group of groups) {
+    const { pool, name } = await sources.get(group.datasourceId);
+    await withReadOnly(pool, name, limits.timeoutMs, async (tx) => {
+      for (const { q, index } of group.items) {
+        const limit = q.mode === 'single' ? 1 : limits.maxRows;
+        await tx.beforeQuery(limits.deadline, limits.timeoutMs);
+        const what = queryWhat(q.key);
+        const r = await readQuery(tx.client, what, q.sql, params, limit, limits.deadline);
+        // Сначала guard: попытка выйти из транзакции или снять таймаут обнаруживается всегда.
+        await tx.guard(what);
+        limits.deadline?.check();
+        if (q.mode === 'list' && r.truncated) {
+          throw new AppError('TOO_MANY_ROWS', 400, {
+            key: 'sql.tooManyRows',
+            params: { key: q.key, count: limits.maxRows },
+          });
+        }
+        results[index] = { key: q.key, mode: q.mode, columns: r.columns, rows: r.rows };
       }
-      results.push({ key: q.key, mode: q.mode, columns: r.columns, rows: r.rows });
-    }
-    return results;
-  });
+    });
+  }
+  return results;
 }
 
 export async function previewQuery(
@@ -319,43 +347,52 @@ export function rowsToOptions(columns: string[], rows: Row[]): SelectOptionValue
 }
 
 /**
- * Варианты параметров типа query — все в одной read-only транзакции, по порядку items.
- * stop(i, options) → true: остальные items не выполняются, результат короче items.
+ * Варианты параметров типа query — по одной read-only транзакции на подключение, группы
+ * последовательно по первому появлению. stop(index, options) → true: оставшиеся группы не
+ * выполняются, результат содержит варианты только выполненных пунктов (по их индексам).
  */
 export async function loadParamOptions(
-  pool: pg.Pool,
-  sourceName: string,
-  items: { def: TemplateParam; params: Record<string, ParamValue> }[],
+  sources: SourceResolver,
+  items: { def: TemplateParam; params: Record<string, ParamValue>; datasourceId: string }[],
   limits: QueryLimits,
   stop?: (index: number, options: SelectOptionValue[]) => boolean,
 ): Promise<SelectOptionValue[][]> {
   for (const { def } of items) assertReadOnly(text('sql.param', { label: def.label }), def.sql!);
-  return withReadOnly(pool, sourceName, limits.timeoutMs, async (tx) => {
-    const out: SelectOptionValue[][] = [];
-    for (const { def, params } of items) {
-      const what = text('sql.param', { label: def.label });
-      // readQuery читает limit + 1 строку: truncated — вариантов больше MAX_PARAM_OPTIONS.
-      await tx.beforeQuery(limits.deadline, limits.timeoutMs);
-      const r = await readQuery(
-        tx.client,
-        what,
-        def.sql!,
-        params,
-        MAX_PARAM_OPTIONS,
-        limits.deadline,
-      );
-      await tx.guard(what);
-      limits.deadline?.check();
-      if (r.truncated) {
-        throw new AppError('TOO_MANY_OPTIONS', 400, {
-          key: 'sql.tooManyOptions',
-          params: { what, count: MAX_PARAM_OPTIONS },
-        });
+  const out: SelectOptionValue[][] = new Array<SelectOptionValue[]>(items.length);
+  const groups = groupBySource(items.map((item, index) => ({ ...item, index })));
+  for (const group of groups) {
+    const { pool, name } = await sources.get(group.datasourceId);
+    let stopped = false;
+    await withReadOnly(pool, name, limits.timeoutMs, async (tx) => {
+      for (const { def, params, index } of group.items) {
+        const what = text('sql.param', { label: def.label });
+        // readQuery читает limit + 1 строку: truncated — вариантов больше MAX_PARAM_OPTIONS.
+        await tx.beforeQuery(limits.deadline, limits.timeoutMs);
+        const r = await readQuery(
+          tx.client,
+          what,
+          def.sql!,
+          params,
+          MAX_PARAM_OPTIONS,
+          limits.deadline,
+        );
+        await tx.guard(what);
+        limits.deadline?.check();
+        if (r.truncated) {
+          throw new AppError('TOO_MANY_OPTIONS', 400, {
+            key: 'sql.tooManyOptions',
+            params: { what, count: MAX_PARAM_OPTIONS },
+          });
+        }
+        const options = rowsToOptions(r.columns, r.rows);
+        out[index] = options;
+        if (stop?.(index, options)) {
+          stopped = true;
+          return;
+        }
       }
-      const options = rowsToOptions(r.columns, r.rows);
-      out.push(options);
-      if (stop?.(out.length - 1, options)) break;
-    }
-    return out;
-  });
+    });
+    if (stopped) break;
+  }
+  return out;
 }

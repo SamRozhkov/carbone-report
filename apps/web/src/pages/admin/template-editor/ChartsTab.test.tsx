@@ -17,8 +17,8 @@ const t = {
   ...adminTemplate,
   params: [] as TemplateParam[],
   queries: [
-    { key: 'company', mode: 'single', sql: 'select 1 as name' },
-    { key: 'orders', mode: 'list', sql: 'select month, total from orders' },
+    { key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' },
+    { key: 'orders', mode: 'list', sql: 'select month, total from orders', datasourceId: 'd2' },
   ],
   charts: [sales],
 } as TemplateAdminDetails;
@@ -55,11 +55,15 @@ describe('ChartsTab', () => {
     expect(writeText).toHaveBeenCalledWith('{d.charts.sales:chart}');
   });
 
-  it('«Выполнить запрос» — запуск с тестовыми параметрами, колонки в выборе, предпросмотр по строкам', async () => {
+  it('ChartsTab: превью запускает SQL в подключении запроса', async () => {
     const { calls } = mockApi([RUN]);
     renderWithProviders(<ChartsTab {...props} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Выполнить запрос' }));
-    expect(calls[0]!.body).toEqual({ sql: 'select month, total from orders', params: {} });
+    expect(calls[0]!.body).toEqual({
+      sql: 'select month, total from orders',
+      datasourceId: 'd2',
+      params: {},
+    });
     const preview = await screen.findByTestId('chart-option');
     expect(preview.textContent).toContain('"data":["Янв","Фев"]');
     expect(preview.textContent).toContain('"data":[100.5,25]');

@@ -22,7 +22,7 @@ const limitsOf = (deps: AppDeps, deadline?: Deadline): QueryLimits => ({
 
 /**
  * Строгая проверка: каждое заданное значение параметра типа query должно входить в его варианты,
- * посчитанные с уже разрешёнными значениями родителей. Все запросы — в одной транзакции.
+ * посчитанные с уже разрешёнными значениями родителей. По одной read-only транзакции на подключение.
  * Недопустимый родитель отмечается у самого родителя; SQL ребёнка с ним безопасен (только чтение,
  * значения передаются параметрами).
  */
@@ -35,11 +35,9 @@ export async function validateQueryParams(
   const order = orderParams(full.params).filter((d) => d.type === 'query');
   const toCheck = order.filter((d) => !isEmptyValue(resolved[d.name]));
   if (toCheck.length === 0) return;
-  const { pool, name } = await deps.sources.get(full.row.datasourceId);
   const lists = await loadParamOptions(
-    pool,
-    name,
-    toCheck.map((def) => ({ def, params: resolved })),
+    deps.sources,
+    toCheck.map((def) => ({ def, params: resolved, datasourceId: def.datasourceId! })),
     limitsOf(deps, deadline),
   );
   const fields: Record<string, Text> = {};
@@ -86,7 +84,7 @@ function ancestorsVia(
  * Строгая проверка, как при генерации: значение каждого предка типа query (транзитивно, в
  * топологическом порядке) должно входить в его варианты, посчитанные с его родителями.
  * Недопустимый предок → waitingFor получает прямого родителя, через которого он достижим, и
- * варианты ребёнка не выдаются. Всё — в одной read-only транзакции.
+ * варианты ребёнка не выдаются. По одной read-only транзакции на подключение.
  */
 export async function optionsForParam(
   deps: AppDeps,
@@ -121,12 +119,10 @@ export async function optionsForParam(
     (p) => via.has(p.name) && p.type === 'query' && !isEmptyValue(params[p.name]),
   );
 
-  const { pool, name } = await deps.sources.get(full.row.datasourceId);
   let bad: TemplateParam | undefined;
   const lists = await loadParamOptions(
-    pool,
-    name,
-    [...toCheck, def].map((d) => ({ def: d, params })),
+    deps.sources,
+    [...toCheck, def].map((d) => ({ def: d, params, datasourceId: d.datasourceId! })),
     limitsOf(deps),
     (i, options) => {
       const anc = toCheck[i];

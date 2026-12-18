@@ -464,10 +464,10 @@ The product website is the `site/` directory (HTML and CSS); it is published to 
 
 ## The “SQL list” parameter
 
-The options of a parameter of the “SQL list” type (`query`) are taken by a query to the template's data source:
+The options of a parameter of the “SQL list” type (`query`) are taken by a query to the connection selected for that parameter. A new parameter gets the template's default connection:
 
 - **Columns.** The query returns `value` (the parameter value) and `label` (the caption in the list). Without a `value` column the value is the first column other than `label`. Without a `label` column the caption is the first column other than the value column, and if there is none, the value itself. Duplicate values are removed. A date arrives as `YYYY-MM-DD`, a timestamp as an ISO string.
-- **Dependency.** A reference `:name` to another parameter makes the list dependent. For example, `select id as value, number as label from invoices where company_id = :companyId`. While the required parent is not selected, the field is inactive. After the parent changes, a value that is no longer available is reset.
+- **Dependency.** A reference `:name` to another parameter makes the list dependent. For example, `select id as value, number as label from invoices where company_id = :companyId`. The parent and the dependent list can use different connections: the parent value is resolved first and passed to the dependent list's SQL as a bind parameter. While the required parent is not selected, the field is inactive. After the parent changes, a value that is no longer available is reset.
 - **Multiple selection.** In the report form there is a “Select all” checkbox above the list (it selects the whole list, not only what the search found; the next click is “Clear all”). The value is passed as an array. In SQL use `= any(:param)`, for example `where id = any(:ids)`; the `=` sign is required. This also applies to dependent lists: if “Company” has multiple selection enabled, “Invoice” is written as `where company_id = any(:companyId)`. The parameter editor suggests the needed form of comparison, and an SQL error is supplemented with a hint if `=` and `any` are mixed up.
 - **Limit.** At most 1000 options. If the query returned more, it is an error: refine the query.
 - **Strict check.** When a report is generated, the server recalculates the options with the selected parent values again. A value that is not in the list is rejected with an error at the field.
@@ -478,23 +478,29 @@ An example is the demo template “Счёт (демо)” (“Invoice (demo)”)
 
 Templates can be exported from one environment (for example, a test one) and imported into another. This is done by administrators and editors (an editor exports only their own templates and those granted to them): in the template list, check the needed ones and click “Export” (or “Export” in the template card), and in the other environment click “Import from archive”. The result is a file `<name>.crt.zip` (for several templates — `templates-<date>.crt.zip`).
 
-**What is moved.** The document file of the current version, the description, the default format, the “Available to everyone” flag, the category (by name), the access groups (by name), SQL queries, parameters and a description of the data source — only for information and matching: in an administrator's archive the name, host, port, database, user and SSL mode, in an editor's archive only the name (connection settings are not shown to an editor).
+**What is moved.** The document file of the current version, the description, the default format, the “Available to everyone” flag, the category (by name), the access groups (by name), SQL queries, parameters and descriptions of the data sources used — only for information and matching.
+
+**Format v2 and compatibility.** For every query and SQL list parameter, `datasource` is `null` when the template's default connection is used; for an additional connection, the field contains its name. Additional connections are described in `extraDatasources`: an administrator's archive contains the name, host, port, database, user and SSL mode; an editor's archive contains only names (connection settings are not shown to an editor). Import accepts v1 and v2 archives; queries and SQL list parameters from a v1 archive use the template's connection.
 
 **What is not moved.** Data source passwords and their CA certificates (the source in the target environment must be created in advance), identifiers, dates, authors, run history and save errors, earlier versions of the file.
 
 **How matching works on import.**
 
-- The data source is looked up by exact name. If there is no such source or there are several with the same name, choose the source in the import window: until it is chosen, the template cannot be imported.
+- Every connection name from the archive is looked up by exact name. If there is no such source or there are several with the same name, choose a local source separately for every such name in the import window: until all of them are mapped, the template cannot be imported.
 - The category is looked up by name. If it is missing, it is created on import by an administrator; an editor does not create categories — the template is imported without a category (the preview says “it will not be created”). Groups are looked up by name case-insensitively, missing ones are skipped (the preview window shows which ones are missing).
 - If a template with this name already exists, choose an action: “update” (a new version of the file, queries and parameters are replaced, metadata is updated, the run history stays), “copy” (a new template “Name (2)”, the first free number) or “skip”. If there are several templates with this name, for “update” a specific one is selected (the most recent by default). If the name does not exist, “create” or “skip” is available.
 - Everything is applied in one transaction: on an error the database contains neither new nor changed templates, and the uploaded files are deleted from storage. If after the preview the template chosen for updating was changed (the file, saving in OnlyOffice, queries, parameters, settings, access), deleted or renamed, if the name for “create” became taken or the chosen data source was deleted, the import responds with 409: click “Repeat preview” — the per-row choice is kept where it is still valid, and the rows that changed are marked. A group deleted after the preview is skipped; a deleted category is created again (for an editor the template is imported without it).
-- “Update” replaces the template's file, queries, parameters, access groups, category, the “Available to everyone” flag and data source with the data from the archive: groups that are not in the archive disappear from the template.
+- “Update” replaces the template's file, queries, parameters, access groups, category, the “Available to everyone” flag and data source connections with the data from the archive: groups that are not in the archive disappear from the template.
 
 **Limits.** An archive up to 50 MB, up to 200 MB unpacked (the `manifest.json` template description — up to 20 MB), at most 1000 entries and 200 templates; template names in one archive must not repeat. The built-in nginx accepts bodies up to 51 MB only on the `/api/templates/import*` routes, and 25 MB on the other `/api/` routes. If you use your own ingress or proxy, raise its request body limit for `/api/templates/import*` (at least 51 MB). Export is available in maintenance mode, import is not. No more than two exports run at a time per API process (the rest wait in the queue). Imports run one at a time.
 
 A known limitation: if someone manually creates a template with the same name during an import, a duplicate name is possible (names are not unique in the database).
 
 ## Template editor
+
+On the “Data” tab, every query has its own “Data source”. It is used when generating a report, for the “Run” button in the SQL preview, and when building charts. A new query gets the “Default data source” from the template settings; changing this setting does not rewrite the connections of existing queries and SQL list parameters.
+
+Each source is read in its own `REPEATABLE READ READ ONLY` transaction: data is consistent within a source for one run, but there is no cross-database transaction.
 
 The template document is edited by one person. Others who open the “Document” tab see it view-only — with the editor's changes live — and the line “View only — <login> has been editing since <time>”. The lock is extended while the tab is open and is released as soon as you close the tab or leave the template page; only if the tab closed abnormally (a browser crash, a lost connection) does the lock expire after about a minute. The “Take over editing” button (with confirmation) transfers editing to you; the previous editor will see the message “<login> took over editing”. “Expand” opens the editor full screen, “Collapse” returns it.
 

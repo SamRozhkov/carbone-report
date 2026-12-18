@@ -1,4 +1,5 @@
 import type {
+  DatasourceOption,
   QueryMode,
   RunQueryResult,
   TemplateAdminDetails,
@@ -13,6 +14,7 @@ import {
   Icon,
   Label,
   SegmentedRadioGroup,
+  Select,
   Table,
   Text,
   TextInput,
@@ -43,17 +45,24 @@ export function formatCell(v: unknown): string {
   return String(v);
 }
 
-const FIELDS = ['key', 'sql', 'mode'] as const;
+const FIELDS = ['key', 'sql', 'mode', 'datasourceId'] as const;
 const strip = (ds: TemplateQuery[]) =>
-  JSON.stringify(ds.map((q) => ({ key: q.key, mode: q.mode, sql: q.sql })));
+  JSON.stringify(
+    ds.map((q) => ({ key: q.key, mode: q.mode, sql: q.sql, datasourceId: q.datasourceId })),
+  );
 
-export function DataTab({ template, testParams, onTestParams }: TabProps) {
+export function DataTab({
+  template,
+  datasources,
+  testParams,
+  onTestParams,
+}: TabProps & { datasources: DatasourceOption[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
   const nextId = useRef(0);
   const makeDrafts = (tpl: TemplateAdminDetails): Draft[] =>
-    tpl.queries.map((q) => ({ id: nextId.current++, key: q.key, mode: q.mode, sql: q.sql }));
+    tpl.queries.map((q) => ({ id: nextId.current++, ...q }));
   const [baseline, setBaseline] = useState(template);
   const [drafts, setDrafts] = useState<Draft[]>(() => makeDrafts(template));
   const [selectedId, setSelectedId] = useState<number | undefined>(drafts[0]?.id);
@@ -75,9 +84,10 @@ export function DataTab({ template, testParams, onTestParams }: TabProps) {
   if (stale && !dirty) reseed(template);
 
   const run = useMutation({
-    mutationFn: (v: { key: string; sql: string }) =>
+    mutationFn: (v: { key: string; sql: string; datasourceId: string }) =>
       api.templates.runQuery(template.id, {
         sql: v.sql,
+        datasourceId: v.datasourceId,
         params: pickParams(template.params, testParams),
       }),
   });
@@ -85,7 +95,7 @@ export function DataTab({ template, testParams, onTestParams }: TabProps) {
     mutationFn: () =>
       api.templates.saveQueries(
         template.id,
-        drafts.map(({ key, mode, sql }) => ({ key, mode, sql })),
+        drafts.map(({ key, mode, sql, datasourceId }) => ({ key, mode, sql, datasourceId })),
       ),
     onSuccess: (tpl) => {
       applyTemplate(queryClient, tpl);
@@ -107,7 +117,10 @@ export function DataTab({ template, testParams, onTestParams }: TabProps) {
     let n = 1;
     while (drafts.some((q) => q.key === `query${n}`)) n++;
     const id = nextId.current++;
-    setDrafts([...drafts, { id, key: `query${n}`, mode: 'list', sql: 'select 1' }]);
+    setDrafts([
+      ...drafts,
+      { id, key: `query${n}`, mode: 'list', sql: 'select 1', datasourceId: template.datasourceId },
+    ]);
     setSelectedId(id);
   };
   const removeQuery = () => {
@@ -223,6 +236,15 @@ export function DataTab({ template, testParams, onTestParams }: TabProps) {
                   controlProps={{ 'aria-label': t('editor:data.keyAria') }}
                 />
               </Field>
+              <Field label={t('editor:data.datasource')} error={own['datasourceId']}>
+                <Select
+                  aria-label={t('editor:data.datasource')}
+                  value={[current.datasourceId]}
+                  options={datasources.map((d) => ({ value: d.id, content: d.name }))}
+                  onUpdate={([v]) => v && update({ datasourceId: v })}
+                  width={200}
+                />
+              </Field>
               <SegmentedRadioGroup
                 value={current.mode}
                 onUpdate={(v) => update({ mode: v as QueryMode })}
@@ -248,7 +270,13 @@ export function DataTab({ template, testParams, onTestParams }: TabProps) {
             {own['sql'] && <Text color="danger">{own['sql']}</Text>}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <Button
-                onClick={() => run.mutate({ key: current.key, sql: current.sql })}
+                onClick={() =>
+                  run.mutate({
+                    key: current.key,
+                    sql: current.sql,
+                    datasourceId: current.datasourceId,
+                  })
+                }
                 loading={run.isPending}
               >
                 <Icon data={Play} />

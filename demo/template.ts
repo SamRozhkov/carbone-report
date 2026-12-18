@@ -10,7 +10,8 @@ export const DEMO = {
   groupName: 'Бухгалтерия',
 } as const;
 
-export const DEMO_QUERIES: TemplateQuery[] = [
+/** Запросы без подключения: id источника подставляет тот, кто сохраняет шаблон. */
+export const DEMO_QUERIES: Omit<TemplateQuery, 'datasourceId'>[] = [
   {
     key: 'company',
     mode: 'single',
@@ -28,8 +29,9 @@ export const DEMO_QUERIES: TemplateQuery[] = [
   },
 ];
 
-/** Зависимые SQL-списки: «Счёт» перечисляет счета выбранной «Компании» (ссылка :companyId). */
-export const DEMO_PARAMS: TemplateParam[] = [
+/** Зависимые SQL-списки: «Счёт» перечисляет счета выбранной «Компании» (ссылка :companyId).
+ * Подключение подставляет тот, кто сохраняет шаблон. */
+export const DEMO_PARAMS: Omit<TemplateParam, 'datasourceId'>[] = [
   {
     name: 'companyId',
     label: 'Компания',

@@ -17,6 +17,8 @@
   "param": {
     "selectNeedsOption": "select necesita al menos una opción",
     "sqlRequired": "indique la consulta SQL de las opciones",
+    "datasourceRequired": "elija una conexión para el parámetro de lista SQL",
+    "datasourceForbidden": "la conexión solo se permite en el parámetro de lista SQL",
     "sqlNoOptions": "las opciones de una lista SQL las define la consulta",
     "multipleDefaults": "varios valores solo se permiten con selección múltiple",
     "sqlOnlyQuery": "SQL solo se permite en el tipo «Lista SQL»",

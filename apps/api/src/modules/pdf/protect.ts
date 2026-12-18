@@ -18,7 +18,7 @@ const unavailable = () =>
   new AppError('PDF_PROTECT_UNAVAILABLE', 503, { key: 'pdf.protectUnavailable' });
 const timeout = () => new AppError('TIMEOUT', 504, { key: 'timeout' });
 
-/** Аргументы qpdf 11.3 (позиционный `--encrypt`, AES-256); пишутся по одному на строку в файл @args. */
+/** Аргументы qpdf 11.3 (позиционный `--encrypt`, AES-256); передаются по одному на строку через @- и stdin. */
 export function qpdfArgs(
   job: PdfProtectJob,
   owner: string,
@@ -71,17 +71,12 @@ function failed(code: string | number | undefined, text: string): AppError {
   return new AppError('PDF_ERROR', 502, { key: 'pdf.protectFailed' }, undefined, cause);
 }
 
-function runQpdf(
-  bin: string,
-  argsFile: string,
-  timeoutMs: number,
-  secrets: string[],
-): Promise<void> {
+function runQpdf(bin: string, args: string, timeoutMs: number, secrets: string[]): Promise<void> {
   if (timeoutMs <= 0) return Promise.reject(timeout());
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       bin,
-      [`@${argsFile}`],
+      ['@-'],
       { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 },
       (err, _stdout, stderr) => {
         if (!err) return resolve();
@@ -97,12 +92,16 @@ function runQpdf(
         reject(failed(e.code, text));
       },
     );
+    // При раннем выходе qpdf stdin может закрыться с EPIPE; основной результат даёт callback процесса.
+    child.stdin!.on('error', () => undefined);
+    child.stdin!.end(args);
   });
 }
 
 /**
- * Шифрование готового PDF программой qpdf (§37.2). Пароли — только в файле аргументов во временном
- * каталоге (0700, файлы 0600); каталог удаляется при любом исходе. Пароль владельца — случайный hex (без «-» в начале: qpdf принял бы его за параметр).
+ * Шифрование готового PDF программой qpdf (§37.2). Пароли передаются только через stdin, не через argv;
+ * входной файл (0600) создаётся во временном каталоге (0700), который удаляется при любом исходе.
+ * Пароль владельца — случайный hex (без «-» в начале: qpdf принял бы его за параметр).
  */
 export function createQpdfProtector(opts: {
   bin?: string;
@@ -120,13 +119,10 @@ export function createQpdfProtector(opts: {
       try {
         const input = join(dir, 'in.pdf');
         const output = join(dir, 'out.pdf');
-        const argsFile = join(dir, 'args');
         await writeFile(input, pdf, { mode: 0o600 });
         const owner = randomBytes(32).toString('hex');
-        await writeFile(argsFile, `${qpdfArgs(job, owner, input, output).join('\n')}\n`, {
-          mode: 0o600,
-        });
-        await runQpdf(bin, argsFile, timeoutMs - (Date.now() - started), [job.userPassword, owner]);
+        const args = `${qpdfArgs(job, owner, input, output).join('\n')}\n`;
+        await runQpdf(bin, args, timeoutMs - (Date.now() - started), [job.userPassword, owner]);
         return await readFile(output);
       } finally {
         await rm(dir, { recursive: true, force: true });

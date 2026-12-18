@@ -126,10 +126,10 @@ describe('createQpdfProtector — без настоящего qpdf', () => {
     expect((await readdir(root)).filter((f) => f !== 'fake-qpdf')).toEqual([]);
   });
 
-  it('пароль не попадает в аргументы процесса — только в файл @args', async () => {
+  it('пароль не попадает в argv — qpdf получает аргументы через stdin', async () => {
     const capture = join(root, 'capture');
     const bin = await fakeQpdf(
-      `echo "$@" > '${capture}.argv'\ncp "\${1#@}" '${capture}.args'\nexit 9`,
+      `printf '%s\\n' "$@" > '${capture}.argv'\nif [ "$1" = '@-' ]; then cat > '${capture}.args'; else cp "\${1#@}" '${capture}.args'; fi\nexit 9`,
     );
     const protect = createQpdfProtector({ bin, maxConcurrent: 1, tmpRoot: root });
     const err = await protect(await report(), job({ userPassword: 'секрет-42' }), 5000).catch(
@@ -140,9 +140,9 @@ describe('createQpdfProtector — без настоящего qpdf', () => {
       status: 502,
       message: 'не удалось зашифровать PDF',
     });
-    const argv = (await readFile(`${capture}.argv`, 'utf8')).trim();
-    expect(argv).toMatch(/^@\/.+\/args$/);
-    expect(argv).not.toContain('секрет-42');
+    const argvText = await readFile(`${capture}.argv`, 'utf8');
+    expect(argvText.trim().split('\n')).toEqual(['@-']);
+    expect(argvText).not.toContain('секрет-42');
     const lines = (await readFile(`${capture}.args`, 'utf8')).split('\n');
     expect(lines.slice(1, 5)).toEqual([
       '--encrypt',
@@ -165,7 +165,9 @@ describe('createQpdfProtector — переполнение stderr', () => {
 
 describe('createQpdfProtector — пароли, срок и очередь', () => {
   it('пароль владельца — hex, не начинается с «-»', async () => {
-    const bin = await fakeQpdf(`sed -n 4p "\${1#@}" >> '${join(root, 'owners')}'\nexit 9`);
+    const bin = await fakeQpdf(
+      `if [ "$1" = '@-' ]; then cat; else cat "\${1#@}"; fi | sed -n 4p >> '${join(root, 'owners')}'\nexit 9`,
+    );
     const protect = createQpdfProtector({ bin, maxConcurrent: 1, tmpRoot: root });
     for (let i = 0; i < 20; i++) await protect(await report(), job(), 5000).catch(() => undefined);
     const owners = (await readFile(join(root, 'owners'), 'utf8')).trim().split('\n');
@@ -174,7 +176,9 @@ describe('createQpdfProtector — пароли, срок и очередь', () 
   });
 
   it('пароли вырезаются из причины ошибки (qpdf повторяет аргументы в stderr)', async () => {
-    const bin = await fakeQpdf('cat "${1#@}" >&2\nexit 2');
+    const bin = await fakeQpdf(
+      `if [ "$1" = '@-' ]; then cat >&2; else cat "\${1#@}" >&2; fi\nexit 2`,
+    );
     const protect = createQpdfProtector({ bin, maxConcurrent: 1, tmpRoot: root });
     const err = (await protect(await report(), job({ userPassword: 'секрет-42' }), 5000).catch(
       (e: unknown) => e,
@@ -187,8 +191,9 @@ describe('createQpdfProtector — пароли, срок и очередь', () 
   });
 
   it('ожидание в очереди входит в срок: 504 без запуска qpdf', async () => {
+    const args = join(root, 'captured-args');
     const bin = await fakeQpdf(
-      `echo run >> '${join(root, 'runs')}'\nsleep 0.3\ncp "$(sed -n 1p "\${1#@}")" "$(sed -n 8p "\${1#@}")"`,
+      `echo run >> '${join(root, 'runs')}'\nsleep 0.3\nif [ "$1" = '@-' ]; then cat > '${args}'; else cp "\${1#@}" '${args}'; fi\ncp "$(sed -n 1p '${args}')" "$(sed -n 8p '${args}')"`,
     );
     const protect = createQpdfProtector({ bin, maxConcurrent: 1, tmpRoot: root });
     const pdf = await report();

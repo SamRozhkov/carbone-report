@@ -21,7 +21,9 @@
     "file": "Datei nicht gefunden",
     "param": "Parameter nicht gefunden",
     "attachment": "angehängte Datei nicht gefunden",
-    "oidc": "OIDC nicht gefunden"
+    "oidc": "OIDC nicht gefunden",
+    "assistant": "Assistent ist deaktiviert",
+    "table": "Tabelle nicht gefunden"
   },
   "access": {
     "relatedDeleted": "ein verknüpfter Datensatz wurde gelöscht, versuchen Sie es erneut",
@@ -182,6 +184,7 @@
   },
   "sql": {
     "query": "Abfrage „{{key}}“",
+    "check": "Abfrage",
     "param": "Parameter „{{label}}“",
     "readOnly": "{{what}}: Schreiben ist nicht erlaubt — Abfragen werden nur lesend ausgeführt",
     "notReadOnly": "{{what}}: nur lesende Abfragen (SELECT) sind erlaubt; gefunden: {{found}}",
@@ -290,5 +293,15 @@
     "formatUnavailable": "das Format {{format}} ist für .{{ext}} nicht verfügbar",
     "queryKeyDuplicate": "der Abfrageschlüssel „{{value}}“ ist doppelt",
     "paramDuplicate": "der Parameter „{{value}}“ ist doppelt"
+  },
+  "assistant": {
+    "auth": "Der Modellanbieter hat den Schlüssel abgelehnt. Wenden Sie sich an Ihren Administrator",
+    "model": "Das Modell ist nicht verfügbar oder kann keine Tools aufrufen. Wenden Sie sich an Ihren Administrator",
+    "unavailable": "Der Modelldienst antwortet nicht, versuchen Sie es später erneut",
+    "limit": "Es konnte kein passender Bericht gefunden werden. Bitte präzisieren Sie Ihre Anfrage",
+    "tooManyRequests": "Zu viele Anfragen an den Assistenten, versuchen Sie es in einer Minute erneut",
+    "yes": "ja",
+    "no": "nein",
+    "empty": "—"
   }
 }

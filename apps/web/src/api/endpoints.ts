@@ -1,4 +1,10 @@
 import type {
+  AssistantChatBody,
+  AssistantChatReply,
+  AssistantSettingsBody,
+  AssistantSettingsDto,
+  AssistantTestBody,
+  AssistantTestResult,
   AccessTemplateRow,
   BackupDto,
   BackupOperationDto,
@@ -53,6 +59,9 @@ import type { ImportPreview, ImportResult } from '@carbone-reports/shared/templa
 import type { Config } from '@onlyoffice/doceditor-types';
 import { apiBlob, apiFile, apiJson, requestLocale } from './client';
 import type { SessionUser } from './session';
+
+/** Конфиг OnlyOffice и признак формирования в документе (вне подписанного конфига, §52.2). */
+export type EditorConfigResponse = Config & { documentAutomation: boolean };
 
 export type TestResult = { ok: true } | { ok: false; message: string };
 
@@ -122,6 +131,14 @@ export const api = {
       apiJson<CategoryDto>(`/api/categories/${id}/groups`, put({ groupIds })),
   },
 
+  assistant: {
+    settings: () => apiJson<AssistantSettingsDto>('/api/admin/assistant'),
+    save: (body: AssistantSettingsBody) => apiJson<void>('/api/admin/assistant', put(body)),
+    test: (body: AssistantTestBody) =>
+      apiJson<AssistantTestResult>('/api/admin/assistant/test', post(body)),
+    chat: (body: AssistantChatBody, signal?: AbortSignal) =>
+      apiJson<AssistantChatReply>('/api/assistant/chat', { ...post(body), signal }),
+  },
   datasources: {
     list: () => apiJson<DatasourceDto[]>('/api/datasources'),
     /** Только id и имя (§43.3): для выбора источника в шаблоне, доступно и редактору. */
@@ -191,7 +208,9 @@ export const api = {
     previewPdf: (id: string, params: ParamsInput) =>
       apiBlob(`/api/templates/${id}/preview`, post({ params, mode: 'pdf' })),
     editorConfig: (id: string, holder: string) =>
-      apiJson<Config>(`/api/templates/${id}/editor-config?holder=${encodeURIComponent(holder)}`),
+      apiJson<EditorConfigResponse>(
+        `/api/templates/${id}/editor-config?holder=${encodeURIComponent(holder)}`,
+      ),
     save: (id: string, holder: string) =>
       apiJson<void>(`/api/templates/${id}/save`, post({ holder })),
     editLock: (id: string, body: EditLockBody) =>

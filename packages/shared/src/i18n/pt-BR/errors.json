@@ -21,7 +21,9 @@
     "file": "arquivo não encontrado",
     "param": "parâmetro não encontrado",
     "attachment": "arquivo anexado não encontrado",
-    "oidc": "OIDC não encontrado"
+    "oidc": "OIDC não encontrado",
+    "assistant": "o assistente está desativado",
+    "table": "tabela não encontrada"
   },
   "access": {
     "relatedDeleted": "um registro relacionado foi excluído, tente novamente",
@@ -186,6 +188,7 @@
   },
   "sql": {
     "query": "consulta “{{key}}”",
+    "check": "consulta",
     "param": "parâmetro “{{label}}”",
     "readOnly": "{{what}}: gravação não permitida — as consultas são somente leitura",
     "notReadOnly": "{{what}}: apenas consultas de leitura (SELECT) são permitidas; encontrado: {{found}}",
@@ -298,5 +301,15 @@
     "formatUnavailable": "o formato {{format}} não está disponível para .{{ext}}",
     "queryKeyDuplicate": "a chave de consulta “{{value}}” está repetida",
     "paramDuplicate": "o parâmetro “{{value}}” está repetido"
+  },
+  "assistant": {
+    "auth": "O provedor do modelo rejeitou a chave. Entre em contato com o administrador",
+    "model": "O modelo está indisponível ou não consegue chamar ferramentas. Entre em contato com o administrador",
+    "unavailable": "O serviço do modelo não está respondendo, tente novamente mais tarde",
+    "limit": "Não foi possível encontrar um relatório adequado. Refine sua solicitação",
+    "tooManyRequests": "Muitas solicitações ao assistente, tente novamente em um minuto",
+    "yes": "sim",
+    "no": "não",
+    "empty": "—"
   }
 }

@@ -13,7 +13,7 @@ export const adminTemplate = {
   signMethod: null,
   datasourceId: 'd1',
   version: 3,
-  queries: [{ key: 'company', mode: 'single', sql: 'select 1 as name' }],
+  queries: [{ key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' }],
   charts: [] as TemplateChart[],
   pdfOptions: { pdfa: false } as PdfOptions,
   attachments: [] as TemplateAttachment[],

@@ -1,9 +1,15 @@
 import type { TemplateAdminDetails } from '@carbone-reports/shared';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminTemplate } from '../../../test/fixtures';
+import {
+  AssistantBridgeContext,
+  AssistantBridgeProvider,
+  useAssistantBridge,
+  type AssistantBridge,
+} from '../../../features/assistant/bridge';
 import { mockApi, renderWithProviders } from '../../../test/utils';
 import { DocumentTab as DocumentTabView } from './DocumentTab';
 import { useEditLock } from './useEditLock';
@@ -15,6 +21,8 @@ function DocumentTab(props: Omit<ComponentProps<typeof DocumentTabView>, 'lock'>
 }
 
 const mounts = vi.hoisted(() => ({ count: 0, builds: 0 }));
+/** Конфиги, переданные в DocumentEditor (по рендерам). */
+const seenConfigs = vi.hoisted(() => [] as object[]);
 /** Управление загрузкой api.js в моке: пока hold, редактор не построен (как до загрузки скрипта). */
 const loader = vi.hoisted(() => ({ hold: false, finish: [] as Array<() => void> }));
 type EditorProps = {
@@ -22,6 +30,7 @@ type EditorProps = {
   config: { document: { key: string }; editorConfig?: { mode?: string } };
   document_title?: string;
   events_onAppReady?: (e: object) => void;
+  events_onDocumentReady?: (e: object) => void;
 };
 // Повторяет поведение @onlyoffice/document-editor-react 2.2.0: редактор строится ОДИН раз из конфига рендера,
 // в котором загрузился api.js; позже — пересборка при изменении содержимого config / document_title.
@@ -35,12 +44,14 @@ vi.mock('@onlyoffice/document-editor-react', () => ({
       mounts.builds++;
       setMode(from.config.editorConfig?.mode ?? 'edit');
       from.events_onAppReady?.({});
+      from.events_onDocumentReady?.({});
     };
     useEffect(() => {
       mounts.count++;
       if (loader.hold) loader.finish.push(() => build(first.current));
       else build(first.current);
     }, []);
+    seenConfigs.push(p.config);
     const json = JSON.stringify(p.config);
     const firstRun = useRef(true);
     useEffect(() => {
@@ -681,5 +692,263 @@ describe('DocumentTab', () => {
         await screen.findByText('Связь с сервером потеряна, изменения могут не сохраниться'),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe('DocumentTab: документ в мосте ассистента (§52.5)', () => {
+  type Win = { DocEditor?: { instances: Record<string, unknown> } };
+  const win = window as unknown as Win;
+  const connector = () => ({
+    callCommand: vi.fn(),
+    executeMethod: vi.fn(),
+    disconnect: vi.fn(),
+  });
+  let bridge: AssistantBridge | null = null;
+  function Probe() {
+    bridge = useAssistantBridge();
+    return null;
+  }
+  const render = (template = t) =>
+    renderWithProviders(
+      <AssistantBridgeProvider>
+        <Probe />
+        <DocumentTab {...base} template={template} />
+      </AssistantBridgeProvider>,
+    );
+  beforeEach(() => {
+    bridge = null;
+  });
+  afterEach(() => {
+    delete win.DocEditor;
+  });
+
+  it('documentAutomation: false — connector не создаётся, документ не регистрируется', async () => {
+    const createConnector = vi.fn(connector);
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: false } },
+    ]);
+    render();
+    await waitFor(() =>
+      expect(screen.getByTestId('oo')).toHaveAttribute('data-built-mode', 'edit'),
+    );
+    expect(createConnector).not.toHaveBeenCalled();
+    expect(bridge!.document).toBeNull();
+  });
+
+  it.each(['xlsx', 'ods'] as const)(
+    '%s и documentAutomation: true — регистрируется лист, не документ (§53.4)',
+    async (fileExt) => {
+      const c = connector();
+      const createConnector = vi.fn(() => c);
+      win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+      mockApi([
+        ...lock,
+        { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+      ]);
+      const { unmount } = render({ ...t, fileExt });
+      await waitFor(() => expect(bridge!.sheet?.templateId).toBe('t1'));
+      expect(createConnector).toHaveBeenCalledTimes(1);
+      expect(bridge!.document).toBeNull();
+      expect(bridge!.documentAutomation).toBe('t1');
+      await waitFor(() => expect(bridge!.sheet!.editable()).toBe(true));
+      unmount();
+      expect(c.disconnect).toHaveBeenCalled();
+    },
+  );
+
+  it('docx — регистрируется документ, не лист', async () => {
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector: vi.fn(connector) } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    render({ ...t, fileExt: 'docx' });
+    await waitFor(() => expect(bridge!.document?.templateId).toBe('t1'));
+    expect(bridge!.sheet).toBeNull();
+  });
+
+  it('pptx и documentAutomation: true — connector не создаётся', async () => {
+    const createConnector = vi.fn(connector);
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    render({ ...t, fileExt: 'pptx' });
+    await waitFor(() =>
+      expect(screen.getByTestId('oo')).toHaveAttribute('data-built-mode', 'edit'),
+    );
+    await sleep(50);
+    expect(createConnector).not.toHaveBeenCalled();
+    expect(bridge!.document).toBeNull();
+    expect(bridge!.sheet).toBeNull();
+  });
+
+  it('xlsx: createConnector бросает — ничего не зарегистрировано, ошибки на экране нет', async () => {
+    const createConnector = vi.fn(() => {
+      throw new Error('not available');
+    });
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    render({ ...t, fileExt: 'xlsx' });
+    await waitFor(() => expect(createConnector).toHaveBeenCalled());
+    expect(bridge!.sheet).toBeNull();
+    expect(bridge!.document).toBeNull();
+    expect(bridge!.documentAutomation).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/not available/)).toBeNull();
+  });
+
+  it('documentAutomation: true — регистрация после готовности документа; размонтирование — disconnect', async () => {
+    const c = connector();
+    const createConnector = vi.fn(() => c);
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    const { unmount } = render();
+    await waitFor(() => expect(bridge!.document?.templateId).toBe('t1'));
+    expect(createConnector).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(bridge!.document!.editable()).toBe(true));
+    unmount();
+    expect(c.disconnect).toHaveBeenCalled();
+  });
+
+  it('повторный конфиг с documentAutomation: false (лицензия истекла) — признак снят, документ снят', async () => {
+    const c = connector();
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector: vi.fn(() => c) } } };
+    let automation = true;
+    mockApi([
+      ...lock,
+      {
+        path: '/api/templates/t1/editor-config',
+        handler: () => ({ body: { ...config, documentAutomation: automation } }),
+      },
+    ]);
+    function Host() {
+      const [v, setV] = useState(3);
+      return (
+        <AssistantBridgeProvider>
+          <Probe />
+          <button onClick={() => setV(4)}>bump</button>
+          <DocumentTab {...base} template={{ ...t, version: v }} />
+        </AssistantBridgeProvider>
+      );
+    }
+    renderWithProviders(<Host />);
+    await waitFor(() => expect(bridge!.documentAutomation).toBe('t1'));
+    // Тот же ключ документа: редактор не пересоздаётся, но конфиг пришёл заново.
+    automation = false;
+    await userEvent.click(screen.getByRole('button', { name: 'bump' }));
+    await waitFor(() => expect(bridge!.documentAutomation).toBeNull());
+    expect(bridge!.document).toBeNull();
+    expect(c.disconnect).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['createConnector нет', {}],
+    [
+      'createConnector бросает',
+      {
+        createConnector: () => {
+          throw new Error('not available');
+        },
+      },
+    ],
+  ])('%s — признак, оставшийся от прошлой регистрации, снят', async (_, instance) => {
+    win.DocEditor = { instances: { 'cr-doc-editor': instance } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    let show: (v: boolean) => void = () => {};
+    function Host() {
+      const [tab, setTab] = useState(false);
+      show = setTab;
+      return (
+        <AssistantBridgeProvider>
+          <Probe />
+          {tab && <DocumentTab {...base} />}
+        </AssistantBridgeProvider>
+      );
+    }
+    renderWithProviders(<Host />);
+    await waitFor(() => expect(bridge).not.toBeNull());
+    // В этой сессии редактора connector уже создавался — признак держится после снятия.
+    act(() => {
+      bridge!.registerDocument({
+        templateId: 't1',
+        adapter: {} as never,
+        editable: () => true,
+      })();
+    });
+    expect(bridge!.documentAutomation).toBe('t1');
+    act(() => show(true));
+    await waitFor(() =>
+      expect(screen.getByTestId('oo')).toHaveAttribute('data-built-mode', 'edit'),
+    );
+    await waitFor(() => expect(bridge!.documentAutomation).toBeNull());
+  });
+
+  it('конфиг для OnlyOffice передаётся без documentAutomation', async () => {
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    render();
+    await screen.findByTestId('oo');
+    expect(seenConfigs.at(-1)).not.toHaveProperty('documentAutomation');
+  });
+
+  it('createConnector бросает — без регистрации и без ошибки на экране', async () => {
+    const createConnector = vi.fn(() => {
+      throw new Error('not available');
+    });
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    render();
+    await waitFor(() => expect(createConnector).toHaveBeenCalled());
+    expect(bridge!.document).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/not available/)).toBeNull();
+  });
+
+  it('docx: мост без registerSheet — документ всё равно регистрируется', async () => {
+    win.DocEditor = { instances: { 'cr-doc-editor': { createConnector: vi.fn(connector) } } };
+    mockApi([
+      ...lock,
+      { path: '/api/templates/t1/editor-config', body: { ...config, documentAutomation: true } },
+    ]);
+    // Мост без метода листа: вкладка проверяет только метод регистрации своего вида.
+    function WithoutSheet({ children }: { children: ReactNode }) {
+      const b = useAssistantBridge();
+      const stripped = useMemo(
+        () => ({ ...b, registerSheet: undefined }) as unknown as AssistantBridge,
+        [b],
+      );
+      return (
+        <AssistantBridgeContext.Provider value={stripped}>
+          {children}
+        </AssistantBridgeContext.Provider>
+      );
+    }
+    renderWithProviders(
+      <AssistantBridgeProvider>
+        <Probe />
+        <WithoutSheet>
+          <DocumentTab {...base} template={{ ...t, fileExt: 'docx' }} />
+        </WithoutSheet>
+      </AssistantBridgeProvider>,
+    );
+    await waitFor(() => expect(bridge!.document?.templateId).toBe('t1'));
   });
 });

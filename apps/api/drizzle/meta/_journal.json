@@ -134,6 +134,13 @@
       "when": 1797018971404,
       "tag": "0018_query_datasource",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797628175293,
+      "tag": "0019_assistant",
+      "breakpoints": true
     }
   ]
 }

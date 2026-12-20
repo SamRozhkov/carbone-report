@@ -1,5 +1,6 @@
 import { ChevronsCollapseUpRight, ChevronsExpandUpRight, FloppyDisk, Tag } from '@gravity-ui/icons';
 import { Alert, Button, Icon, Link, Loader, Text, useToaster } from '@gravity-ui/uikit';
+import type { Config } from '@onlyoffice/doceditor-types';
 import { DocumentEditor } from '@onlyoffice/document-editor-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -8,6 +9,9 @@ import { api } from '../../../api/endpoints';
 import { ApiRequestError } from '../../../api/client';
 import { errorMessage } from '../../../api/errors';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
+import { formingKind, useOptionalAssistantBridge } from '../../../features/assistant/bridge';
+import { createDocumentAdapter, type Connector } from '../../../features/assistant/documentAdapter';
+import { createSheetAdapter } from '../../../features/assistant/sheetAdapter';
 import { ErrorAlert } from '../../../components/ErrorAlert';
 import { currentLocale } from '../../../i18n';
 import { pickParams } from '../../../lib/params';
@@ -15,6 +19,9 @@ import type { TabProps } from './editorState';
 import { templateKey } from './editorState';
 import { TagsPanel } from './TagsPanel';
 import type { EditLock } from './useEditLock';
+
+/** id редактора: под ним @onlyoffice/document-editor-react кладёт экземпляр в window.DocEditor.instances. */
+const EDITOR_ID = 'cr-doc-editor';
 
 let toastSeq = 0;
 const toastName = (prefix: string) => `${prefix}-${++toastSeq}`;
@@ -75,16 +82,26 @@ export function DocumentTab({
   // React key на DocumentEditor ставить нельзя: перемонтирование ломает DocsAPI («removeChild»).
   // На этом поведении держится смена режима, поэтому версия @onlyoffice/document-editor-react закреплена точно
   // (2.2.0); обновлять — только с прогоном e2e editor-lock.
+  // Адаптер: docx/odt — документа (§52.5), xlsx/ods — листа (§53.4); прочим (pptx) — нет.
+  const forming = formingKind(template.fileExt);
   const key = config.data?.document?.key;
   const stableId = `${mode}:${key}`;
-  const stable = useRef<{ id: string | undefined; config: typeof config.data }>({
-    id: undefined,
-    config: undefined,
-  });
+  const stable = useRef<{
+    id: string | undefined;
+    config: Config | undefined;
+    automation: boolean;
+  }>({ id: undefined, config: undefined, automation: false });
   if (config.data && stable.current.id !== stableId) {
-    stable.current = { id: stableId, config: config.data };
+    // documentAutomation — не часть конфига OnlyOffice: в редактор не передаём.
+    const { documentAutomation, ...ooConfig } = config.data;
+    stable.current = {
+      id: stableId,
+      config: ooConfig,
+      automation: documentAutomation === true && forming !== null,
+    };
   }
   const stableConfig = stable.current.config;
+  const automation = stable.current.automation;
 
   // Библиотека строит редактор из конфига того рендера, где загрузился api.js; смена режима за время загрузки
   // её не затрагивает. Поэтому готовность помним по id конфига, с которым редактор построен (колбэк замыкает id своего
@@ -99,6 +116,75 @@ export function DocumentTab({
       setRebuildTitle((v) => (v === undefined ? template.name : undefined));
   };
   const editorReady = config.data !== undefined && readyId === stableId;
+
+  // Документ или лист в мосте ассистента (§52.5, §53.4): один connector на экземпляр редактора —
+  // после готовности документа; при пересоздании редактора, смене конфига и размонтировании —
+  // disconnect и снятие.
+  const assistantBridge = useOptionalAssistantBridge();
+  const registerDocument = assistantBridge?.registerDocument;
+  const registerSheet = assistantBridge?.registerSheet;
+  const revokeDocument = assistantBridge?.revokeDocument;
+  const editingRef = useRef(lock.editing);
+  editingRef.current = lock.editing;
+  const dropDocument = useRef<(() => void) | null>(null);
+  const releaseDocument = () => {
+    dropDocument.current?.();
+    dropDocument.current = null;
+  };
+  useEffect(() => releaseDocument, [stableId, rebuildTitle, lock.forbidden]);
+  // Свежий конфиг без возможности (например, истекла лицензия при том же ключе документа):
+  // документ снимается с моста, признак и отложенные действия карточек — тоже, иначе кнопки
+  // остались бы, а их действия ждали бы регистрации вечно.
+  const serverAutomation = config.data?.documentAutomation;
+  const automationRef = useRef(serverAutomation === true && forming !== null);
+  automationRef.current = serverAutomation === true && forming !== null;
+  useEffect(() => {
+    if (serverAutomation !== false) return;
+    dropDocument.current?.();
+    dropDocument.current = null;
+    revokeDocument?.(template.id);
+  }, [serverAutomation, revokeDocument, template.id]);
+  const onDocumentReady = () => {
+    // Редактор построен по устаревшему конфигу — его пересоберут, connector к нему не нужен.
+    // Нужен только метод регистрации своего вида (лист или документ).
+    const canRegister = forming === 'sheet' ? !!registerSheet : !!registerDocument;
+    if (!automation || !automationRef.current || !canRegister) return;
+    if (stableId !== currentId.current) return;
+    releaseDocument();
+    const revoke = () => revokeDocument?.(template.id);
+    try {
+      const editor = window.DocEditor?.instances[EDITOR_ID];
+      // Возможность — по факту: createConnector есть и не бросил (§52.2); иначе молча без неё.
+      if (typeof editor?.createConnector !== 'function') {
+        revoke();
+        return;
+      }
+      const connector = editor.createConnector() as unknown as Connector;
+      const editable = () => editingRef.current;
+      let adapter: { dispose(): void };
+      let off: () => void;
+      if (forming === 'sheet') {
+        const sheet = createSheetAdapter(connector);
+        adapter = sheet;
+        off = registerSheet!({ templateId: template.id, adapter: sheet, editable });
+      } else {
+        const doc = createDocumentAdapter(connector);
+        adapter = doc;
+        off = registerDocument!({ templateId: template.id, adapter: doc, editable });
+      }
+      dropDocument.current = () => {
+        off();
+        try {
+          adapter.dispose();
+        } catch {
+          // Редактор уже уничтожен вместе с connector.
+        }
+      };
+    } catch {
+      // Connector недоступен (лицензия без Automation API): формирования нет, ошибку не показываем.
+      revoke();
+    }
+  };
   const canSwitch = editorReady || loadError !== null || config.isError;
 
   /** Пауза, которую размонтирование прерывает сразу. */
@@ -337,13 +423,14 @@ export function DocumentTab({
           {/* Право отозвано: редактор размонтируется, Document Server больше не получает правок. */}
           {lock.forbidden ? null : stableConfig ? (
             <DocumentEditor
-              id="cr-doc-editor"
+              id={EDITOR_ID}
               documentServerUrl="/onlyoffice/"
               config={stableConfig}
               height="100%"
               width="100%"
               document_title={rebuildTitle}
               events_onAppReady={onAppReady}
+              events_onDocumentReady={onDocumentReady}
               onLoadComponentError={(code, description) =>
                 setLoadError(t('editor:document.loadError', { description, code }))
               }

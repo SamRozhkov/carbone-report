@@ -5,13 +5,17 @@ import { TemplateEditingBy } from './edit-lock';
 import { RunSignature, SignMethod } from './signature';
 import { Locale, zodReportLocale } from './i18n';
 import { checkReadOnlySql } from './sql-readonly';
+import { ChatTurn } from './assistant';
+import { SheetSnapshot } from './sheet';
 
 export * from './charts';
+export * from './sheet';
 export * from './pdf-options';
 export * from './signature';
 export * from './edit-lock';
 export * from './sql-scan';
 export * from './sql-readonly';
+export * from './assistant';
 
 export const IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
@@ -116,6 +120,96 @@ export type TemplateParamDto = z.infer<typeof TemplateParamDto>;
 
 export const QueryMode = z.enum(['list', 'single']);
 export type QueryMode = z.infer<typeof QueryMode>;
+
+/** Область документа в снимке (§52.3). */
+export const DocArea = z.enum(['body', 'header', 'footer']);
+export type DocArea = z.infer<typeof DocArea>;
+
+/** Лимиты снимка документа (§52.3) — общие для схемы и команды снимка в браузере. Пустой абзац
+ *  и пустая ячейка считаются за 1 символ: иначе документ из пустых строк не тратит бюджет, и тело
+ *  запроса чата превышает лимит сервера. */
+export const DOC_SNAPSHOT_LIMITS = {
+  chars: 30_000,
+  cell: 500,
+  tables: 30,
+  blocks: 2000,
+  rows: 500,
+} as const;
+
+export const DocSnapshotBlock = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('p'),
+    text: z.string().max(DOC_SNAPSHOT_LIMITS.chars),
+    area: DocArea,
+  }),
+  z.object({
+    type: z.literal('table'),
+    rows: z.array(z.array(z.string().max(DOC_SNAPSHOT_LIMITS.cell))).max(DOC_SNAPSHOT_LIMITS.rows),
+    area: DocArea,
+  }),
+]);
+export type DocSnapshotBlock = z.infer<typeof DocSnapshotBlock>;
+
+/** Снимок текста документа, открытого в редакторе (§52.3): блоков ≤ 2000, строк таблицы ≤ 500,
+ *  сумма символов ≤ 30 000 (абзац и ячейка — не меньше 1), таблиц ≤ 30. */
+export const DocSnapshot = z
+  .object({
+    blocks: z.array(DocSnapshotBlock).max(DOC_SNAPSHOT_LIMITS.blocks),
+    truncated: z.boolean(),
+  })
+  .superRefine((d, ctx) => {
+    let chars = 0;
+    let tables = 0;
+    for (const b of d.blocks) {
+      if (b.type === 'p') chars += Math.max(1, b.text.length);
+      else {
+        tables += 1;
+        for (const row of b.rows) for (const cell of row) chars += Math.max(1, cell.length);
+      }
+    }
+    if (chars > DOC_SNAPSHOT_LIMITS.chars)
+      ctx.addIssue({ code: 'custom', path: ['blocks'], message: 'too many characters' });
+    if (tables > DOC_SNAPSHOT_LIMITS.tables)
+      ctx.addIssue({ code: 'custom', path: ['blocks'], message: 'too many tables' });
+  });
+export type DocSnapshot = z.infer<typeof DocSnapshot>;
+
+/** Черновик редактора шаблона, который панель ассистента передаёт в запросе (§51.3). */
+export const EditorDraft = z
+  .object({
+    /** Подключение по умолчанию для новых запросов и SQL-параметров. */
+    datasourceId: z.uuid(),
+    queries: z
+      .array(
+        z.object({
+          key: z.string().max(100),
+          mode: QueryMode,
+          sql: z.string().max(20_000),
+          datasourceId: z.uuid(),
+        }),
+      )
+      .max(30),
+    params: z.array(TemplateParam).max(50),
+    /** Снимок документа (§52.3): только если редактор умеет формировать документ. */
+    document: DocSnapshot.optional(),
+    /** Браузер умеет менять документ (createConnector) — включает инструменты этапа 3. */
+    documentAutomation: z.literal(true).optional(),
+    /** Снимок листа (§53.2): редактор открыт на xlsx/ods; вместе с document не передаётся. */
+    sheet: SheetSnapshot.optional(),
+  })
+  .refine((d) => !(d.sheet && d.document), { message: 'sheet and document are exclusive' });
+export type EditorDraft = z.infer<typeof EditorDraft>;
+
+export const AssistantChatBody = z.object({
+  messages: z.array(ChatTurn).min(1).max(20),
+  page: z.object({
+    path: z.string().max(500),
+    reportId: z.string().max(100).optional(),
+    templateId: z.string().max(100).optional(),
+    editor: EditorDraft.optional(),
+  }),
+});
+export type AssistantChatBody = z.infer<typeof AssistantChatBody>;
 
 export const TemplateQuery = z.object({
   key: z
@@ -602,6 +696,8 @@ export type RecoveryBody = z.infer<typeof RecoveryBody>;
 /** Включённые функции — в ответах /api/auth/me и /api/auth/login. */
 export interface Features {
   backups: boolean;
+  /** ИИ-ассистент включён администратором (§50.2). */
+  assistant: boolean;
 }
 
 /** Ответ /api/auth/me и /api/auth/login. */

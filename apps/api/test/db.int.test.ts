@@ -247,3 +247,35 @@ describe('миграция 0017_report_locale', () => {
     }
   });
 });
+
+describe('миграция 0019_assistant', () => {
+  it('применяется к существующей базе после 0018_query_datasource', async () => {
+    const dir = join(import.meta.dirname, '../drizzle');
+    const before = await mkdtemp(join(tmpdir(), 'cr-mig-'));
+    try {
+      await cp(dir, before, { recursive: true });
+      const journalPath = join(before, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries = journal.entries.filter((e) => e.tag < '0019_');
+      await writeFile(journalPath, JSON.stringify(journal));
+
+      const url = await createTestDatabase();
+      const { db, pool } = createDb(url);
+      try {
+        await migrate(db, { migrationsFolder: before });
+        await migrate(db, { migrationsFolder: dir });
+
+        const r = await db.execute<{ n: number }>(
+          sql`select count(*)::int as n from information_schema.tables where table_schema = 'public' and table_name = 'assistant_settings'`,
+        );
+        expect(r.rows[0]!.n).toBe(1);
+      } finally {
+        await pool.end();
+      }
+    } finally {
+      await rm(before, { recursive: true, force: true });
+    }
+  });
+});

@@ -9,6 +9,9 @@ import {
   outputFormatsFor,
   BACKUP_NAME_RE,
   RecoveryBody,
+  DOC_SNAPSHOT_LIMITS,
+  DocSnapshot,
+  EditorDraft,
 } from './index';
 import { createTranslator } from './i18n/server';
 import { TransferParam, TransferQuery } from './template-transfer';
@@ -56,6 +59,33 @@ describe('TemplateQuery', () => {
         datasourceId: crypto.randomUUID(),
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('EditorDraft: подключения', () => {
+  const datasourceId = crypto.randomUUID();
+  const queryDatasourceId = crypto.randomUUID();
+  const base = {
+    datasourceId,
+    queries: [
+      { key: 'orders', sql: 'select 1', mode: 'list' as const, datasourceId: queryDatasourceId },
+    ],
+    params: [],
+  };
+
+  it('сохраняет default шаблона и подключение каждого запроса', () => {
+    expect(EditorDraft.parse(base)).toMatchObject(base);
+  });
+
+  it('требует default шаблона и datasourceId запроса', () => {
+    const { datasourceId: _default, ...withoutDefault } = base;
+    expect(EditorDraft.safeParse(withoutDefault).success).toBe(false);
+    expect(
+      EditorDraft.safeParse({
+        ...base,
+        queries: [{ key: 'orders', sql: 'select 1', mode: 'list' }],
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -356,5 +386,100 @@ describe('только чтение в схемах (§47.2)', () => {
         sortOrder: 0,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('DocSnapshot (§52.3)', () => {
+  const ok = {
+    blocks: [
+      { type: 'p', text: 'Счёт № {d.number}', area: 'body' },
+      {
+        type: 'table',
+        rows: [
+          ['Товар', 'Цена'],
+          ['{d.items[i].name}', '{d.items[i].price}'],
+        ],
+        area: 'body',
+      },
+      { type: 'p', text: 'Стр.', area: 'footer' },
+    ],
+    truncated: false,
+  };
+  it('принимает абзац, таблицу и колонтитул', () => {
+    expect(DocSnapshot.safeParse(ok).success).toBe(true);
+  });
+  it('отклоняет 31 таблицу', () => {
+    const t = { type: 'table', rows: [['a']], area: 'body' };
+    expect(DocSnapshot.safeParse({ blocks: Array(31).fill(t), truncated: false }).success).toBe(
+      false,
+    );
+    expect(DocSnapshot.safeParse({ blocks: Array(30).fill(t), truncated: false }).success).toBe(
+      true,
+    );
+  });
+  it('отклоняет ячейку в 501 символ', () => {
+    const cell = (n: number) => ({
+      blocks: [{ type: 'table', rows: [['x'.repeat(n)]], area: 'body' }],
+      truncated: false,
+    });
+    expect(DocSnapshot.safeParse(cell(501)).success).toBe(false);
+    expect(DocSnapshot.safeParse(cell(500)).success).toBe(true);
+  });
+  it('отклоняет сумму символов 30 001', () => {
+    const p = (n: number) => ({ type: 'p', text: 'x'.repeat(n), area: 'body' });
+    expect(DocSnapshot.safeParse({ blocks: [p(20_000), p(10_001)], truncated: true }).success).toBe(
+      false,
+    );
+    expect(DocSnapshot.safeParse({ blocks: [p(20_000), p(10_000)], truncated: true }).success).toBe(
+      true,
+    );
+  });
+  it('не больше 2000 блоков и 500 строк в таблице (общие лимиты DOC_SNAPSHOT_LIMITS)', () => {
+    expect(DOC_SNAPSHOT_LIMITS).toMatchObject({ blocks: 2000, rows: 500, chars: 30_000 });
+    const p = { type: 'p', text: 'x', area: 'body' };
+    expect(DocSnapshot.safeParse({ blocks: Array(2001).fill(p), truncated: true }).success).toBe(
+      false,
+    );
+    expect(DocSnapshot.safeParse({ blocks: Array(2000).fill(p), truncated: true }).success).toBe(
+      true,
+    );
+    const table = (n: number) => ({
+      blocks: [{ type: 'table', rows: Array(n).fill(['a']), area: 'body' }],
+      truncated: true,
+    });
+    expect(DocSnapshot.safeParse(table(501)).success).toBe(false);
+    expect(DocSnapshot.safeParse(table(500)).success).toBe(true);
+  });
+  it('пустой абзац и пустая ячейка считаются за 1 символ', () => {
+    const empty = { type: 'p', text: '', area: 'body' };
+    const full = { type: 'p', text: 'x'.repeat(29_000), area: 'body' };
+    expect(
+      DocSnapshot.safeParse({ blocks: [full, ...Array(1000).fill(empty)], truncated: true })
+        .success,
+    ).toBe(true);
+    expect(
+      DocSnapshot.safeParse({ blocks: [full, ...Array(1001).fill(empty)], truncated: true })
+        .success,
+    ).toBe(false);
+    const cells = (n: number) => ({
+      blocks: [full, { type: 'table', rows: Array(n / 10).fill(Array(10).fill('')), area: 'body' }],
+      truncated: true,
+    });
+    expect(DocSnapshot.safeParse(cells(1000)).success).toBe(true);
+    expect(DocSnapshot.safeParse(cells(1010)).success).toBe(false);
+  });
+  it('EditorDraft без document валиден, с document и documentAutomation — тоже', () => {
+    const base = { datasourceId: crypto.randomUUID(), queries: [], params: [] };
+    expect(EditorDraft.safeParse(base).success).toBe(true);
+    expect(EditorDraft.safeParse({ ...base, document: ok, documentAutomation: true }).success).toBe(
+      true,
+    );
+    expect(EditorDraft.safeParse({ ...base, documentAutomation: false }).success).toBe(false);
+  });
+  it('EditorDraft: sheet валиден, sheet вместе с document — нет', () => {
+    const base = { datasourceId: crypto.randomUUID(), queries: [], params: [] };
+    const sheet = { name: 'S', cells: [], usedRange: 'A1', active: 'A1', truncated: false };
+    expect(EditorDraft.safeParse({ ...base, sheet }).success).toBe(true);
+    expect(EditorDraft.safeParse({ ...base, sheet, document: ok }).success).toBe(false);
   });
 });

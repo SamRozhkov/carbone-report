@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { AppDeps } from '../../deps';
+import { AppError } from '../../lib/errors';
 import type { Guards } from '../auth/guards';
 import type { SourceAdapter, SourceSession } from '../datasources/adapter';
 import { registerSchemaRoutes } from './routes';
@@ -101,4 +102,55 @@ describe('schema routes используют SourceSession', () => {
     );
     expect(session.probe).toHaveBeenCalledWith({ sql: 'select id from items', locale: 'ru' });
   });
+
+  it.each(['check', 'probe'] as const)(
+    '%s: non-read-only SQL отклоняется до подключения',
+    async (method) => {
+      const { handlers, session, withReadOnly } = fixture();
+      const result = await handlers.get(`/api/templates/:id/queries/${method}`)!(
+        request({ body: { sql: 'delete from items', datasourceId: DATASOURCE_ID } }),
+      );
+
+      expect(result).toEqual({
+        ok: false,
+        error: 'запрос: разрешены только запросы на чтение (SELECT); найдено: DELETE',
+      });
+      expect(withReadOnly).not.toHaveBeenCalled();
+      expect(session[method]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['check', 'probe'] as const)(
+    '%s: malformed parameter syntax отклоняется до подключения',
+    async (method) => {
+      const { handlers, session, withReadOnly } = fixture();
+      const result = await handlers.get(`/api/templates/:id/queries/${method}`)!(
+        request({ body: { sql: 'select $1', datasourceId: DATASOURCE_ID } }),
+      );
+
+      expect(result).toEqual({
+        ok: false,
+        error: 'используйте именованные параметры :name вместо $1',
+      });
+      expect(withReadOnly).not.toHaveBeenCalled();
+      expect(session[method]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['check', 'probe'] as const)(
+    '%s: SQL error сохраняет приоритет над unavailable datasource',
+    async (method) => {
+      const { handlers, withReadOnly } = fixture();
+      withReadOnly.mockRejectedValueOnce(
+        new AppError('DATASOURCE_UNAVAILABLE', 502, { key: 'datasource.unavailable' }),
+      );
+
+      const result = await handlers.get(`/api/templates/:id/queries/${method}`)!(
+        request({ body: { sql: 'delete from items', datasourceId: DATASOURCE_ID } }),
+      );
+
+      expect(result).toMatchObject({ ok: false });
+      expect(withReadOnly).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -55,6 +55,7 @@ describe('datasources', () => {
       payload: body(),
     });
     expect(r.statusCode).toBe(201);
+    expect(r.json().kind).toBe('postgresql');
     expect(r.json()).not.toHaveProperty('password');
     expect(r.json()).not.toHaveProperty('passwordEnc');
     const list = await t.app.inject({
@@ -67,6 +68,12 @@ describe('datasources', () => {
       expect(item).not.toHaveProperty('password');
       expect(item).not.toHaveProperty('passwordEnc');
     }
+    const options = await t.app.inject({
+      method: 'GET',
+      url: '/api/datasources/options',
+      headers: { cookie: admin },
+    });
+    expect(options.json()).toEqual([{ id: r.json().id, name: 'Склад', kind: 'postgresql' }]);
     const [row] = await t.deps.db.select().from(datasources).where(eq(datasources.id, r.json().id));
     expect(row!.passwordEnc).not.toBe(src.password);
     expect(decryptSecret(row!.passwordEnc, t.deps.config.encryptionKey)).toBe(src.password);

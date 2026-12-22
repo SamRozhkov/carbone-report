@@ -345,9 +345,13 @@ export type GroupIdsBody = z.infer<typeof GroupIdsBody>;
 export const SslMode = z.enum(['disable', 'require', 'verify']);
 export type SslMode = z.infer<typeof SslMode>;
 
+export const DatasourceKind = z.enum(['postgresql', 'mssql']);
+export type DatasourceKind = z.infer<typeof DatasourceKind>;
+
 const PEM_CERT = '-----BEGIN CERTIFICATE-----';
 
 const DatasourceFields = z.object({
+  kind: DatasourceKind.default('postgresql'),
   name: z.string().trim().min(1),
   host: z.string().trim().min(1),
   port: z.number().int().min(1).max(65535),
@@ -382,9 +386,10 @@ export const DatasourceBody = DatasourceFields.superRefine((d, ctx) => {
     });
   }
 });
-export type DatasourceBody = z.infer<typeof DatasourceBody>;
+export type DatasourceBody = z.input<typeof DatasourceBody>;
 
 export const DatasourceDto = DatasourceFields.omit({ password: true }).extend({
+  kind: DatasourceKind,
   sslCa: z.string().nullable(),
   id: z.string(),
   createdAt: z.string(),
@@ -392,7 +397,11 @@ export const DatasourceDto = DatasourceFields.omit({ password: true }).extend({
 export type DatasourceDto = z.infer<typeof DatasourceDto>;
 
 /** Источник в выборе конструктора (`GET /api/datasources/options`, §43.3). */
-export const DatasourceOption = z.object({ id: z.string(), name: z.string() });
+export const DatasourceOption = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: DatasourceKind,
+});
 export type DatasourceOption = z.infer<typeof DatasourceOption>;
 
 /** Категория в карточке и списке шаблонов: достаточно для группировки каталога. */

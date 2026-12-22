@@ -22,6 +22,7 @@ import { connParamsFromRow, testConnection } from './pools';
 
 export const toDatasourceDto = (r: DatasourceRow): DatasourceDto => ({
   id: r.id,
+  kind: r.kind,
   name: r.name,
   host: r.host,
   port: r.port,
@@ -41,13 +42,13 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
     return rows.map(toDatasourceDto);
   });
 
-  // Редактору — только id и имя для выбора источника в конструкторе (§43.3).
+  // Редактору — id, имя и тип для выбора источника в конструкторе (§43.3).
   app.get(
     '/api/datasources/options',
     { preHandler: guards.requireRole(...AUTHOR_ROLES) },
     async (): Promise<DatasourceOption[]> =>
       deps.db
-        .select({ id: datasources.id, name: datasources.name })
+        .select({ id: datasources.id, name: datasources.name, kind: datasources.kind })
         .from(datasources)
         .orderBy(asc(datasources.name)),
   );

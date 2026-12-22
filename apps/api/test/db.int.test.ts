@@ -279,3 +279,48 @@ describe('миграция 0019_assistant', () => {
     }
   });
 });
+
+describe('миграция 0020_datasource_kind', () => {
+  it('добавляет kind и сохраняет существующие источники как PostgreSQL', async () => {
+    const dir = join(import.meta.dirname, '../drizzle');
+    const before = await mkdtemp(join(tmpdir(), 'cr-mig-'));
+    try {
+      await cp(dir, before, { recursive: true });
+      const journalPath = join(before, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries = journal.entries.filter((e) => e.tag < '0020_');
+      await writeFile(journalPath, JSON.stringify(journal));
+
+      const url = await createTestDatabase();
+      const { db, pool } = createDb(url);
+      try {
+        await migrate(db, { migrationsFolder: before });
+        await db.execute(
+          sql`insert into datasources (name, host, port, database, username, password_enc)
+              values ('first', 'h', 5432, 'd', 'u', 'x'), ('second', 'h', 5432, 'd', 'u', 'x')`,
+        );
+
+        await migrate(db, { migrationsFolder: dir });
+
+        const column = await db.execute<{ n: number }>(
+          sql`select count(*)::int as n from information_schema.columns
+              where table_schema = 'public' and table_name = 'datasources' and column_name = 'kind'`,
+        );
+        expect(column.rows[0]!.n).toBe(1);
+        const rows = await db.execute<{ name: string; kind: string }>(
+          sql`select name, kind from datasources order by name`,
+        );
+        expect(rows.rows).toEqual([
+          { name: 'first', kind: 'postgresql' },
+          { name: 'second', kind: 'postgresql' },
+        ]);
+      } finally {
+        await pool.end();
+      }
+    } finally {
+      await rm(before, { recursive: true, force: true });
+    }
+  });
+});

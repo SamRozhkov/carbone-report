@@ -10,7 +10,7 @@ import { SettingsTab } from './SettingsTab';
 import { adminTemplate } from '../../../test/fixtures';
 
 const t = adminTemplate as TemplateAdminDetails;
-const datasources = [{ id: 'd1', name: 'Склад' }];
+const datasources = [{ id: 'd1', name: 'Склад', kind: 'postgresql' as const }];
 
 describe('SettingsTab', () => {
   it('SettingsTab: подпись «подключение по умолчанию» с пояснением', async () => {

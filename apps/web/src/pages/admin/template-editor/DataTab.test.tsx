@@ -34,8 +34,8 @@ const props = {
   previewData: null,
   onPreviewData: () => {},
   datasources: [
-    { id: 'd1', name: 'Основная БД' },
-    { id: 'd2', name: 'Склад' },
+    { id: 'd1', name: 'Основная БД', kind: 'postgresql' as const },
+    { id: 'd2', name: 'Склад', kind: 'postgresql' as const },
   ],
 };
 
@@ -345,8 +345,8 @@ describe('DataTab на en', () => {
         {...props}
         template={latin}
         datasources={[
-          { id: 'd1', name: 'Main DB' },
-          { id: 'd2', name: 'Warehouse' },
+          { id: 'd1', name: 'Main DB', kind: 'postgresql' as const },
+          { id: 'd2', name: 'Warehouse', kind: 'postgresql' as const },
         ]}
       />,
     );

@@ -1,4 +1,5 @@
 import type {
+  DatasourceKind,
   OutputFormat,
   ParamType,
   ParamValue,
@@ -97,18 +98,23 @@ export const oidcSessions = pgTable(
   ],
 );
 
-export const datasources = pgTable('datasources', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  host: text('host').notNull(),
-  port: integer('port').notNull(),
-  database: text('database').notNull(),
-  username: text('username').notNull(),
-  passwordEnc: text('password_enc').notNull(),
-  sslMode: text('ssl_mode').$type<SslMode>().notNull().default('disable'),
-  sslCa: text('ssl_ca'),
-  createdAt: createdAt(),
-});
+export const datasources = pgTable(
+  'datasources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').$type<DatasourceKind>().notNull().default('postgresql'),
+    name: text('name').notNull(),
+    host: text('host').notNull(),
+    port: integer('port').notNull(),
+    database: text('database').notNull(),
+    username: text('username').notNull(),
+    passwordEnc: text('password_enc').notNull(),
+    sslMode: text('ssl_mode').$type<SslMode>().notNull().default('disable'),
+    sslCa: text('ssl_ca'),
+    createdAt: createdAt(),
+  },
+  (t) => [check('datasources_kind_check', sql`${t.kind} in ('postgresql', 'mssql')`)],
+);
 
 export const groups = pgTable(
   'groups',

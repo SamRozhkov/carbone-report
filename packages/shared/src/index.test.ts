@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DatasourceBody,
+  DatasourceDto,
+  DatasourceOption,
   sqlCompareRefs,
   ParamsInput,
   RenderBody,
@@ -254,6 +256,44 @@ describe('DatasourceBody: SSL', () => {
       }).sslCa,
     ).toContain('BEGIN');
     expect(DatasourceBody.parse({ ...base, sslMode: 'verify', sslCa: '  ' }).sslCa).toBeNull();
+  });
+});
+
+describe('Datasource: kind', () => {
+  const base = {
+    name: 'n',
+    host: 'h',
+    port: 5432,
+    database: 'd',
+    username: 'u',
+    sslMode: 'disable',
+  };
+
+  it('источник без kind — PostgreSQL', () => {
+    expect(DatasourceBody.parse(base).kind).toBe('postgresql');
+  });
+
+  it('сохраняет kind MSSQL', () => {
+    expect(DatasourceBody.parse({ ...base, kind: 'mssql' }).kind).toBe('mssql');
+  });
+
+  it('DTO и option содержат kind', () => {
+    expect(
+      DatasourceDto.parse({
+        ...base,
+        kind: 'mssql',
+        sslCa: null,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      }).kind,
+    ).toBe('mssql');
+    expect(DatasourceOption.parse({ id: crypto.randomUUID(), name: 'n', kind: 'mssql' }).kind).toBe(
+      'mssql',
+    );
+  });
+
+  it('отклоняет неизвестный kind', () => {
+    expect(DatasourceBody.safeParse({ ...base, kind: 'mysql' }).success).toBe(false);
   });
 });
 

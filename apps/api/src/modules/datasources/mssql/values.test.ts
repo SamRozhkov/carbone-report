@@ -33,8 +33,11 @@ function decimal(value: bigint, scale = 0): Buffer {
 }
 
 function dateTimeOffset(offsetMinutes: number): Buffer {
-  const days = Math.floor(Date.parse('2026-12-22T00:00:00Z') / 86_400_000) + 719_162;
-  const milliseconds = (3 * 60 * 60 + 4 * 60 + 5) * 1000 + 6;
+  const instant = new Date(Date.parse('2026-12-22T03:04:05.006Z') - offsetMinutes * 60_000);
+  const days = Math.floor(instant.getTime() / 86_400_000) + 719_162;
+  const milliseconds =
+    ((instant.getUTCHours() * 60 + instant.getUTCMinutes()) * 60 + instant.getUTCSeconds()) * 1000 +
+    instant.getUTCMilliseconds();
   const buffer = Buffer.alloc(10);
   buffer.writeUInt8(9, 0);
   buffer.writeUInt32LE(milliseconds, 1);

@@ -146,6 +146,42 @@ function stripTrailingSemicolon(statement: string): string {
   return statement;
 }
 
+function allowDraftOrderBy(statement: string): string {
+  const tokens: { text: string; start: number; end: number; depth: number }[] = [];
+  let depth = 0;
+  for (const segment of scanSql(statement, 'mssql')) {
+    if (segment.kind !== 'code') continue;
+    const body = statement.slice(segment.start, segment.end);
+    for (const match of body.matchAll(/[()]|[A-Za-z_][A-Za-z0-9_]*/g)) {
+      const text = match[0];
+      if (text === ')') depth = Math.max(0, depth - 1);
+      tokens.push({
+        text,
+        start: segment.start + match.index!,
+        end: segment.start + match.index! + text.length,
+        depth,
+      });
+      if (text === '(') depth++;
+    }
+  }
+  const selectIndex = tokens.findIndex(
+    (token) => token.depth === 0 && token.text.toUpperCase() === 'SELECT',
+  );
+  if (selectIndex < 0) return statement;
+  const select = tokens[selectIndex]!;
+  let anchor = select;
+  const modifier = tokens[selectIndex + 1];
+  if (
+    modifier?.depth === 0 &&
+    (modifier.text.toUpperCase() === 'DISTINCT' || modifier.text.toUpperCase() === 'ALL')
+  ) {
+    anchor = modifier;
+  }
+  const next = tokens[tokens.indexOf(anchor) + 1];
+  if (next?.depth === 0 && next.text.toUpperCase() === 'TOP') return statement;
+  return `${statement.slice(0, anchor.end)} TOP (100) PERCENT${statement.slice(anchor.end)}`;
+}
+
 type DraftRecordset = Row[] & { columns?: Columns };
 type DraftFailure = { ok: false; error: string };
 
@@ -165,13 +201,14 @@ async function runDraft<T>(
     let compiled: ReturnType<typeof compileMssqlParams>;
     try {
       compiled = compileMssqlParams(
-        stripTrailingSemicolon(statement),
+        allowDraftOrderBy(stripTrailingSemicolon(statement)),
         Object.fromEntries(parsed.names.map((name) => [name, null])),
       );
     } catch (error) {
       throw mapMssqlError(what, error, secrets);
     }
     const request = tx.request({ requestTimeout: Math.floor(timeoutMs) });
+    request.stream = false;
     for (const input of compiled.inputs) request.input(input.name, input.value);
     let recordset: DraftRecordset;
     try {

@@ -20,6 +20,7 @@ async function queryRows<T>(
   inputs: Record<string, unknown> = {},
 ): Promise<T[]> {
   const request = tx.request();
+  request.stream = false;
   for (const [name, value] of Object.entries(inputs)) request.input(name, value);
   const result = (await request.query(command)) as { recordset?: T[] };
   return result.recordset ?? [];

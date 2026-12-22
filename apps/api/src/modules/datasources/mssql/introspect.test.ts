@@ -8,7 +8,7 @@ type Result = Row[] & { columns?: Record<string, unknown> };
 type Respond = (sql: string, inputs: Record<string, unknown>) => Result | Promise<Result>;
 
 class FakeRequest extends EventEmitter {
-  stream = false;
+  stream = true;
   sql = '';
   inputs: Record<string, unknown> = {};
   cancel = vi.fn();
@@ -22,9 +22,9 @@ class FakeRequest extends EventEmitter {
     return this;
   }
 
-  async query(command: string): Promise<{ recordset: Result }> {
+  async query(command: string): Promise<{ recordset?: Result }> {
     this.sql = command;
-    return { recordset: await this.respond(command, this.inputs) };
+    return { recordset: this.stream ? undefined : await this.respond(command, this.inputs) };
   }
 }
 
@@ -220,10 +220,27 @@ describe('MSSQL check/probe', () => {
     expect(result).toEqual({ ok: true, columns: [{ name: 'value', type: 'int' }] });
     const request = tx.requests[0]!;
     expect(request.sql).toBe(
-      'SELECT TOP (0) * FROM (\nSELECT @p1 AS value -- final comment\n) AS q',
+      'SELECT TOP (0) * FROM (\nSELECT TOP (100) PERCENT @p1 AS value -- final comment\n) AS q',
     );
     expect(request.inputs).toEqual({ p1: null });
     expect(request.stream).toBe(false);
+  });
+
+  it('allows outer ORDER BY and preserves nested ORDER BY in a derived probe query', async () => {
+    const recordset = Object.assign([{ value: 1 }], {
+      columns: { value: { name: 'value', type: { name: 'Int' } } },
+    });
+    const tx = new FakeTransaction(() => recordset);
+    const result = await run(tx, (session) =>
+      session.probe({
+        sql: 'SELECT value, ROW_NUMBER() OVER (ORDER BY value) AS rn FROM items ORDER BY value',
+        locale: 'ru',
+      }),
+    );
+    expect(result).toMatchObject({ ok: true, sampled: true });
+    expect(tx.requests[0]!.sql).toBe(
+      'SELECT TOP (1) * FROM (\nSELECT TOP (100) PERCENT value, ROW_NUMBER() OVER (ORDER BY value) AS rn FROM items ORDER BY value\n) AS q',
+    );
   });
 
   it('probes SELECT TOP (1) without exposing row values', async () => {
@@ -238,7 +255,9 @@ describe('MSSQL check/probe', () => {
     const result = await run(tx, (session) =>
       session.probe({ sql: 'SELECT value FROM items;', locale: 'ru' }),
     );
-    expect(command).toBe('SELECT TOP (1) * FROM (\nSELECT value FROM items\n) AS q');
+    expect(command).toBe(
+      'SELECT TOP (1) * FROM (\nSELECT TOP (100) PERCENT value FROM items\n) AS q',
+    );
     expect(result).toEqual({ ok: true, sampled: true, nested: [] });
     expect(JSON.stringify(result)).not.toContain('secret-row-value');
   });

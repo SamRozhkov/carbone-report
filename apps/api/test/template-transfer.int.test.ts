@@ -22,6 +22,7 @@ import {
   templates,
 } from '../src/db/schema';
 import {
+  createMssqlDatabase,
   createSourceDatabase,
   createTemplate,
   createTestApp,
@@ -42,14 +43,23 @@ let adminB: string;
 let adminBId: string;
 let dsA: string;
 let dsB: string;
+let dsMssqlA: string;
+let dsMssqlB: string;
 let src: SourceConn;
+let mssql: SourceConn;
 
-async function createDatasource(t: TestApp, cookie: string, name: string): Promise<string> {
+async function createDatasource(
+  t: TestApp,
+  cookie: string,
+  name: string,
+  kind: 'postgresql' | 'mssql' = 'postgresql',
+): Promise<string> {
+  const connection = kind === 'mssql' ? mssql : src;
   const r = await t.app.inject({
     method: 'POST',
     url: '/api/datasources',
     headers: { cookie },
-    payload: { name, ...src, sslMode: 'disable' },
+    payload: { kind, name, ...connection, sslMode: 'disable' },
   });
   if (r.statusCode !== 201) throw new Error(r.body);
   return r.json().id as string;
@@ -57,6 +67,7 @@ async function createDatasource(t: TestApp, cookie: string, name: string): Promi
 
 beforeAll(async () => {
   [a, b] = await Promise.all([createTestApp(), createTestApp()]);
+  mssql = await createMssqlDatabase();
   adminA = (await loginAs(a, 'admin')).cookie;
   const lb = await loginAs(b, 'admin');
   adminB = lb.cookie;
@@ -64,6 +75,8 @@ beforeAll(async () => {
   src = await createSourceDatabase('select 1');
   dsA = await createDatasource(a, adminA, 'Учёт');
   dsB = await createDatasource(b, adminB, 'Учёт');
+  dsMssqlA = await createDatasource(a, adminA, 'MSSQL', 'mssql');
+  dsMssqlB = await createDatasource(b, adminB, 'MSSQL', 'mssql');
 });
 afterAll(async () => {
   await Promise.all([a?.close(), b?.close()]);
@@ -1180,5 +1193,98 @@ describe('перенос шаблонов между средами', () => {
     expect(
       await withPages({ format: ru, position: 'bottom-center', skipFirst: false }, false),
     ).toEqual({ format: ru, position: 'bottom-center', skipFirst: false });
+  });
+});
+
+describe('перенос PostgreSQL + MSSQL', () => {
+  it('v2 сохраняет смешанные источники; v1 назначает MSSQL всем запросам шаблона', async () => {
+    const sourceId = await createTemplate(a, adminA, dsA, {
+      queries: [
+        { key: 'q_pg', mode: 'single', sql: 'SELECT 1 AS x', datasourceId: dsA },
+        { key: 'q_ms', mode: 'single', sql: 'SELECT 2 AS x', datasourceId: dsMssqlA },
+      ],
+      params: [
+        {
+          name: 'ms_value',
+          label: 'MSSQL value',
+          type: 'query',
+          required: false,
+          defaultValue: null,
+          options: null,
+          sql: "SELECT 2 AS value, N'MSSQL' AS label",
+          datasourceId: dsMssqlA,
+          multiple: false,
+        },
+      ],
+    });
+    const zip = await exportZip(a, adminA, [sourceId]);
+    const v2Preview = (await preview(b, adminB, zip)).json() as ImportPreview;
+    expect(v2Preview.templates[0]!.datasources.map((d) => d.name)).toEqual(['Учёт', 'MSSQL']);
+    expect(v2Preview.templates[0]!.errors).toEqual([]);
+
+    const importedV2 = await apply(b, adminB, zip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB, MSSQL: dsMssqlB } },
+    ]);
+    expect(importedV2.statusCode, importedV2.body).toBe(200);
+    const v2Id = (importedV2.json() as ImportResult).templates[0]!.id!;
+    const v2Queries = await b.deps.db
+      .select({ key: templateQueries.key, datasourceId: templateQueries.datasourceId })
+      .from(templateQueries)
+      .where(eq(templateQueries.templateId, v2Id))
+      .orderBy(asc(templateQueries.sortOrder));
+    expect(v2Queries).toEqual([
+      { key: 'q_pg', datasourceId: dsB },
+      { key: 'q_ms', datasourceId: dsMssqlB },
+    ]);
+    const v2Params = await b.deps.db
+      .select({ datasourceId: templateParams.datasourceId })
+      .from(templateParams)
+      .where(eq(templateParams.templateId, v2Id));
+    expect(v2Params).toEqual([{ datasourceId: dsMssqlB }]);
+    const executedV2 = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${v2Id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: { ms_value: 2 }, mode: 'data' },
+    });
+    expect(executedV2.statusCode, executedV2.body).toBe(200);
+    expect(executedV2.json()).toMatchObject({ q_pg: { x: 1 }, q_ms: { x: 2 } });
+
+    const legacyZip = await JSZip.loadAsync(zip);
+    const legacy = JSON.parse(await legacyZip.file('manifest.json')!.async('string'));
+    legacy.formatVersion = 1;
+    const legacyTemplate = legacy.templates[0];
+    legacyTemplate.datasource.name = 'MSSQL';
+    delete legacyTemplate.extraDatasources;
+    for (const query of legacyTemplate.queries) delete query.datasource;
+    for (const param of legacyTemplate.params) delete param.datasource;
+    legacyZip.file('manifest.json', JSON.stringify(legacy));
+    const v1 = await legacyZip.generateAsync({ type: 'nodebuffer' });
+    const v1Preview = (await preview(b, adminB, v1)).json() as ImportPreview;
+    expect(v1Preview.templates[0]!.datasources.map((d) => d.name)).toEqual(['MSSQL']);
+    expect(v1Preview.templates[0]!.errors).toEqual([]);
+
+    const importedV1 = await apply(b, adminB, v1, [
+      { index: 0, action: 'copy', datasourceMap: { MSSQL: dsMssqlB } },
+    ]);
+    expect(importedV1.statusCode, importedV1.body).toBe(200);
+    const v1Id = (importedV1.json() as ImportResult).templates[0]!.id!;
+    const v1Queries = await b.deps.db
+      .select({ key: templateQueries.key, datasourceId: templateQueries.datasourceId })
+      .from(templateQueries)
+      .where(eq(templateQueries.templateId, v1Id))
+      .orderBy(asc(templateQueries.sortOrder));
+    expect(v1Queries).toEqual([
+      { key: 'q_pg', datasourceId: dsMssqlB },
+      { key: 'q_ms', datasourceId: dsMssqlB },
+    ]);
+    const executedV1 = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${v1Id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: { ms_value: 2 }, mode: 'data' },
+    });
+    expect(executedV1.statusCode, executedV1.body).toBe(200);
+    expect(executedV1.json()).toMatchObject({ q_pg: { x: 1 }, q_ms: { x: 2 } });
   });
 });

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { Role, TemplateParam, TemplateQuery } from '@carbone-reports/shared';
 import type { Redis } from 'ioredis';
 import pg from 'pg';
+import sql from 'mssql';
 import { inject } from 'vitest';
 import { buildApp, type App } from '../src/app';
 import type { Config, S3Settings } from '../src/config';
@@ -95,6 +96,26 @@ export interface SourceConn {
   database: string;
   username: string;
   password: string;
+}
+
+export async function createMssqlDatabase(): Promise<SourceConn> {
+  const source = inject('mssql');
+  const database = `t_${randomUUID().replaceAll('-', '')}`;
+  const pool = new sql.ConnectionPool({
+    server: source.host,
+    port: source.port,
+    database: source.database,
+    user: source.username,
+    password: source.password,
+    options: { encrypt: false },
+  });
+  try {
+    await pool.connect();
+    await pool.request().query(`CREATE DATABASE [${database}]`);
+  } finally {
+    await pool.close();
+  }
+  return { ...source, database };
 }
 
 export async function createSourceDatabase(seedSql: string): Promise<SourceConn> {

@@ -2,11 +2,13 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import type { ImportPreview, ImportResult } from '@carbone-reports/shared/template-transfer';
 import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
+import sql from 'mssql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { templateParams, templateQueries, templates } from '../src/db/schema';
 import type { CarboneRenderer } from '../src/deps';
 import { makePdf, pageTexts } from '../src/modules/pdf/test-pdf';
 import {
+  createMssqlDatabase,
   createSourceDatabase,
   createTemplate,
   createTestApp,
@@ -19,13 +21,21 @@ import {
 let t: TestApp;
 let admin: string;
 let pg2: StartedPostgreSqlContainer;
+let mssql: SourceConn;
+let mssqlPool: sql.ConnectionPool;
 let ds1: string;
 let ds2: string;
+let ds3: string;
 
 const carbone: CarboneRenderer = {
   async render(_tpl, data) {
-    const values = data as { q1: { value: string }; q2: { value: string } };
-    return Buffer.from(await makePdf([{ label: `${values.q1.value} ${values.q2.value}` }]));
+    const values = data as {
+      q1: { value: string };
+      q2: { value: string };
+      q3?: { value: string };
+    };
+    const label = [values.q1.value, values.q2.value, values.q3?.value].filter(Boolean).join(' ');
+    return Buffer.from(await makePdf([{ label }]));
   },
 };
 
@@ -40,12 +50,16 @@ function sourceConn(connectionUri: string): SourceConn {
   };
 }
 
-async function createDatasource(name: string, source: SourceConn): Promise<string> {
+async function createDatasource(
+  name: string,
+  source: SourceConn,
+  kind: 'postgresql' | 'mssql' = 'postgresql',
+): Promise<string> {
   const r = await t.app.inject({
     method: 'POST',
     url: '/api/datasources',
     headers: { cookie: admin },
-    payload: { name, ...source, sslMode: 'disable' },
+    payload: { kind, name, ...source, sslMode: 'disable' },
   });
   expect(r.statusCode, r.body).toBe(201);
   return r.json().id as string;
@@ -53,6 +67,7 @@ async function createDatasource(name: string, source: SourceConn): Promise<strin
 
 beforeAll(async () => {
   pg2 = await new PostgreSqlContainer('postgres:17-alpine').start();
+  mssql = await createMssqlDatabase();
   const pg2Client = new pg.Client({ connectionString: pg2.getConnectionUri() });
   await pg2Client.connect();
   try {
@@ -61,10 +76,25 @@ beforeAll(async () => {
       insert into report_values values ('FROM_PG2');
       create table child_options(id int primary key, label text);
       insert into child_options values (2, 'CHILD_FROM_PG2');
+      create function fail_if_called() returns int language plpgsql as $$
+      begin raise exception 'LATE_GROUP_RAN'; end $$;
     `);
   } finally {
     await pg2Client.end();
   }
+  mssqlPool = new sql.ConnectionPool({
+    server: mssql.host,
+    port: mssql.port,
+    database: mssql.database,
+    user: mssql.username,
+    password: mssql.password,
+    options: { encrypt: false },
+  });
+  await mssqlPool.connect();
+  await mssqlPool.request().query(`
+    CREATE TABLE report_values(value NVARCHAR(40));
+    INSERT INTO report_values VALUES (N'FROM_MSSQL');
+  `);
 
   t = await createTestApp({ carbone });
   admin = (await loginAs(t, 'admin')).cookie;
@@ -76,13 +106,15 @@ beforeAll(async () => {
   `);
   ds1 = await createDatasource('pg1', src1);
   ds2 = await createDatasource('pg2', sourceConn(pg2.getConnectionUri()));
+  ds3 = await createDatasource('mssql', mssql, 'mssql');
 });
 
 afterAll(async () => {
   try {
-    await t.close();
+    await t?.close();
   } finally {
-    await pg2.stop();
+    await mssqlPool?.close();
+    await pg2?.stop();
   }
 });
 
@@ -123,6 +155,70 @@ describe('несколько подключений данных на шабло
     const text = (await pageTexts(file.rawPayload)).join('\n');
     expect(text).toContain('FROM_PG1');
     expect(text).toContain('FROM_PG2');
+  });
+
+  it('один отчёт PostgreSQL + MSSQL + PostgreSQL сохраняет значения и порядок запросов', async () => {
+    const id = await createTemplate(t, admin, ds1, {
+      queries: [
+        {
+          key: 'q1',
+          mode: 'single',
+          sql: 'select value from report_values',
+          datasourceId: ds1,
+        },
+        {
+          key: 'q2',
+          mode: 'single',
+          sql: 'select value from report_values',
+          datasourceId: ds3,
+        },
+        {
+          key: 'q3',
+          mode: 'single',
+          sql: 'select value from report_values',
+          datasourceId: ds2,
+        },
+      ],
+    });
+    const rendered = await t.app.inject({
+      method: 'POST',
+      url: `/api/reports/${id}/render`,
+      headers: { cookie: admin },
+      payload: { params: {}, format: 'pdf' },
+    });
+    expect(rendered.statusCode, rendered.body).toBe(201);
+    const file = await t.app.inject({
+      method: 'GET',
+      url: `/api/runs/${rendered.json().runId}/file?format=pdf`,
+      headers: { cookie: admin },
+    });
+    expect(file.statusCode, file.body).toBe(200);
+    expect((await pageTexts(file.rawPayload)).join('\n')).toContain('FROM_PG1 FROM_MSSQL FROM_PG2');
+  });
+
+  it('ошибка промежуточной MSSQL-группы останавливает следующую PostgreSQL-группу', async () => {
+    const id = await createTemplate(t, admin, ds1, {
+      queries: [
+        { key: 'first', mode: 'single', sql: 'select 1 as value', datasourceId: ds1 },
+        { key: 'middle', mode: 'single', sql: 'select 1 / 0 as value', datasourceId: ds3 },
+        {
+          key: 'late',
+          mode: 'single',
+          sql: 'select fail_if_called() as value',
+          datasourceId: ds2,
+        },
+      ],
+    });
+    const response = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${id}/preview`,
+      headers: { cookie: admin },
+      payload: { params: {}, mode: 'data' },
+    });
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().error.code).toBe('SQL_ERROR');
+    expect(response.body).toMatch(/divide by zero/i);
+    expect(response.body).not.toContain('LATE_GROUP_RAN');
   });
 
   it('SQL-список параметра на другом подключении со ссылкой на родителя', async () => {

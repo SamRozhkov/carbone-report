@@ -110,7 +110,9 @@ export function normalizeMssqlValue(value: unknown, type: unknown): unknown {
     case 'DateTimeOffset': {
       if (!(value instanceof Date)) return value;
       const offset = (value as OffsetDate)[OFFSET];
-      return `${wallClock(value)}${offset === undefined ? 'Z' : offsetText(offset)}`;
+      const local = new Date(value.getTime() + (offset ?? 0) * 60_000) as OffsetDate;
+      local.nanosecondsDelta = (value as OffsetDate).nanosecondsDelta;
+      return `${wallClock(local)}${offset === undefined ? 'Z' : offsetText(offset)}`;
     }
     case 'Time':
       return value instanceof Date ? wallClock(value).slice(11) : value;

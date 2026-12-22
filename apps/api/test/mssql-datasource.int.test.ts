@@ -366,6 +366,7 @@ describe('реальный SQL Server 2022 через API', () => {
       FROM sys.all_objects a
       CROSS JOIN sys.all_objects b
       CROSS JOIN sys.all_objects c
+      CROSS JOIN sys.all_objects d
     `);
     expect(slow.statusCode, slow.body).toBe(504);
     expect(slow.json().error.code).toBe('TIMEOUT');
@@ -436,6 +437,27 @@ describe('реальный SQL Server 2022 через API', () => {
     expect(badOrder.json().ok).toBe(false);
     expect(badOrder.json().error).toContain('missing_column');
 
+    const pagedSql = 'SELECT id FROM dbo.items ORDER BY id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY';
+    const pagedCheck = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/check`,
+      headers: { cookie: admin },
+      payload: { sql: pagedSql, datasourceId },
+    });
+    expect(pagedCheck.statusCode, pagedCheck.body).toBe(200);
+    expect(pagedCheck.json()).toEqual({
+      ok: true,
+      columns: [{ name: 'id', type: 'int' }],
+    });
+    const pagedProbe = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/probe`,
+      headers: { cookie: admin },
+      payload: { sql: pagedSql, datasourceId },
+    });
+    expect(pagedProbe.statusCode, pagedProbe.body).toBe(200);
+    expect(pagedProbe.json()).toEqual({ ok: true, sampled: true, nested: [] });
+
     const probed = await t.app.inject({
       method: 'POST',
       url: `/api/templates/${templateId}/queries/probe`,
@@ -455,7 +477,9 @@ describe('реальный SQL Server 2022 через API', () => {
       const steps = [
         toolCall('list_tables', { search: 'items' }),
         toolCall('describe_table', { name: 'dbo.items' }),
-        toolCall('check_sql', { sql: 'SELECT id, name FROM dbo.items WHERE id = :id' }),
+        toolCall('check_sql', {
+          sql: 'SELECT id, name FROM dbo.items ORDER BY id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY',
+        }),
       ];
       return { message: steps[step++] ?? { content: 'Готово' } };
     });
@@ -493,6 +517,16 @@ describe('реальный SQL Server 2022 через API', () => {
       expect(all).toContain('items');
       expect(all).toContain('nvarchar(40)');
       expect(all).toContain('decimal');
+      const finalMessages = JSON.parse(sent.at(-1)!) as { content?: string }[];
+      expect(finalMessages.at(-1)?.content).toBe(
+        JSON.stringify({
+          ok: true,
+          columns: [
+            { name: 'id', type: 'int' },
+            { name: 'name', type: 'nvarchar' },
+          ],
+        }),
+      );
       expect(all).not.toContain('Альфа');
       expect(all).not.toContain('Гамма');
     } finally {

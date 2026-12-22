@@ -164,6 +164,17 @@ function allowDraftOrderBy(statement: string): string {
       if (text === '(') depth++;
     }
   }
+  const hasOuterOrderBy = tokens.some(
+    (token, index) =>
+      token.depth === 0 &&
+      token.text.toUpperCase() === 'ORDER' &&
+      tokens[index + 1]?.depth === 0 &&
+      tokens[index + 1]!.text.toUpperCase() === 'BY',
+  );
+  const hasOuterOffset = tokens.some(
+    (token) => token.depth === 0 && ['OFFSET', 'FETCH'].includes(token.text.toUpperCase()),
+  );
+  if (!hasOuterOrderBy || hasOuterOffset) return statement;
   const selectIndex = tokens.findIndex(
     (token) => token.depth === 0 && token.text.toUpperCase() === 'SELECT',
   );

@@ -1,4 +1,6 @@
 /** Вид участка SQL: код или содержимое, которое разбор пропускает целиком. */
+export type SqlDialect = 'postgresql' | 'mssql' | 'generic';
+
 export type SqlSegmentKind =
   'code' | 'lineComment' | 'blockComment' | 'string' | 'quotedIdent' | 'dollarString';
 
@@ -23,12 +25,12 @@ export function isSqlIdentChar(ch: string | undefined): boolean {
 const DOLLAR_TAG = /^\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/;
 
 /**
- * Делит SQL на код и пропускаемые участки так же, как лексер PostgreSQL: комментарии `--`
- * и `/* *\/` (с вложенностью), строки `'…'` и `E'…'`, идентификаторы в двойных кавычках,
- * долларовые строки `$tag$…$tag$`. Незакрытый участок тянется до конца текста. Участки идут
- * подряд и покрывают весь текст.
+ * Делит SQL на код и пропускаемые участки: комментарии `--` и `/* *\/` (с вложенностью), строки,
+ * идентификаторы в двойных кавычках. PostgreSQL и generic также распознают `E'…'` и долларовые
+ * строки; MSSQL и generic — идентификаторы `[name]` с экранированием `]]`. Незакрытый участок
+ * тянется до конца текста. Участки идут подряд и покрывают весь текст.
  */
-export function scanSql(sql: string): SqlSegment[] {
+export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSegment[] {
   const n = sql.length;
   const out: SqlSegment[] = [];
   let codeStart = 0;
@@ -74,7 +76,8 @@ export function scanSql(sql: string): SqlSegment[] {
     }
 
     if (c === "'") {
-      const isEscape = i > 0 && /[eE]/.test(sql[i - 1]!) && !prevIsIdent(i - 1);
+      const isEscape =
+        dialect !== 'mssql' && i > 0 && /[eE]/.test(sql[i - 1]!) && !prevIsIdent(i - 1);
       let j = i + 1;
       while (j < n) {
         if (isEscape && sql[j] === '\\') {
@@ -95,11 +98,12 @@ export function scanSql(sql: string): SqlSegment[] {
       continue;
     }
 
-    if (c === '"') {
+    if (c === '"' || (c === '[' && dialect !== 'postgresql')) {
+      const quote = c === '"' ? '"' : ']';
       let j = i + 1;
       while (j < n) {
-        if (sql[j] === '"') {
-          if (sql[j + 1] === '"') {
+        if (sql[j] === quote) {
+          if (sql[j + 1] === quote) {
             j += 2;
             continue;
           }
@@ -112,7 +116,7 @@ export function scanSql(sql: string): SqlSegment[] {
       continue;
     }
 
-    if (c === '$' && !prevIsIdent(i)) {
+    if (c === '$' && dialect !== 'mssql' && !prevIsIdent(i)) {
       const m = DOLLAR_TAG.exec(sql.slice(i));
       if (m) {
         const tag = m[0];

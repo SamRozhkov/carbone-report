@@ -107,6 +107,72 @@ describe('checkReadOnlySql: запрещено', () => {
 /** Пример имени для шаблона: '*' → 'x'. */
 const sample = (p: string) => p.replaceAll('*', 'x');
 
+describe('checkReadOnlySql: MSSQL', () => {
+  it.each([
+    'SELECT [INSERT] FROM [table]',
+    'SELECT [DELETE], [UPDATE] FROM [dbo].[таблица]',
+    "SELECT value FROM OPENJSON(N'{\"a\":1}') WITH (a int '$.a')",
+    'SELECT * FROM (VALUES (1), (2)) AS v(n)',
+    "SELECT 1 /* DELETE FROM t; */ -- WAITFOR DELAY '00:00:01'\n",
+  ])('разрешает чтение T-SQL: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'mssql')).toEqual({ ok: true });
+  });
+
+  it.each([
+    "SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')",
+    "SELECT * FROM OPENDATASOURCE('SQLNCLI', 'server').db.dbo.t",
+    "SELECT * FROM OPENQUERY(linked, 'select 1')",
+    "SELECT * FROM OPEN/**/ROWSET('SQLNCLI', 'server', 'select 1')",
+    "SELECT * FROM [OPENROWSET]('SQLNCLI', 'server', 'select 1')",
+    "SELECT xp_cmdshell('dir')",
+    "EXEC sp_executesql N'SELECT 1'",
+    "WAITFOR DELAY '00:00:01'",
+    'EXEC dbo.p',
+    'EXECUTE dbo.p',
+    'SET NOCOUNT ON',
+    'DBCC CHECKDB',
+    "BACKUP DATABASE db TO DISK = 'x'",
+    "RESTORE DATABASE db FROM DISK = 'x'",
+    'SHUTDOWN',
+    'RECONFIGURE',
+    'USE otherdb',
+    "BULK INSERT t FROM 'x'",
+    'WITH d AS (DELETE FROM t OUTPUT deleted.*) SELECT * FROM d',
+    'UPDATE [t] SET [x] = 1',
+    'SELECT 1; -- комментарий\nDELETE FROM [t]',
+    'SELECT 1; /* многокомандный */ SELECT 2',
+  ])('отклоняет опасный T-SQL: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'mssql').ok).toBe(false);
+  });
+});
+
+describe('checkReadOnlySql: generic', () => {
+  it.each([
+    'SELECT [INSERT] FROM [table]',
+    "SELECT * FROM OPENJSON(N'[]')",
+    'select nextval(1)',
+    "SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')",
+    'SELECT xp_cmdshell(1)',
+  ])('не применяет правила конкретной СУБД раньше разрешения kind: %s', (sql) =>
+    expect(checkReadOnlySql(sql, 'generic')).toEqual({ ok: true }),
+  );
+
+  it.each(['DELETE FROM t', 'SELECT 1; SELECT 2', 'WITH d AS (DELETE FROM t) SELECT 1'])(
+    'сохраняет общие ограничения: %s',
+    (sql) => {
+      expect(checkReadOnlySql(sql, 'generic').ok).toBe(false);
+    },
+  );
+
+  it('по умолчанию сохраняет PostgreSQL-правила для bracket identifiers', () => {
+    expect(checkReadOnlySql('SELECT [INSERT] FROM [table]')).toEqual({
+      ok: false,
+      found: 'INSERT',
+    });
+    expect(checkReadOnlySql("SELECT * FROM OPENROWSET('x')")).toEqual({ ok: true });
+  });
+});
+
 describe('FORBIDDEN_SQL_FUNCTIONS', () => {
   it.each(FORBIDDEN_SQL_FUNCTIONS.map((p) => [p, sample(p)]))(
     '%s: вызов %s запрещён',

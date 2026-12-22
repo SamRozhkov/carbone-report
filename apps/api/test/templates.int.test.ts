@@ -17,6 +17,7 @@ let t: TestApp;
 let admin: string;
 let user: string;
 let dsId: string;
+let mssqlDsId: string;
 
 beforeAll(async () => {
   t = await createTestApp();
@@ -30,6 +31,23 @@ beforeAll(async () => {
     payload: { name: 'src', ...src, sslMode: 'disable' },
   });
   dsId = ds.json().id;
+  const mssql = await t.app.inject({
+    method: 'POST',
+    url: '/api/datasources',
+    headers: { cookie: admin },
+    payload: {
+      kind: 'mssql',
+      name: 'mssql-metadata',
+      host: 'mssql.invalid',
+      port: 1433,
+      database: 'master',
+      username: 'readonly',
+      password: 'not-used-by-save-validation',
+      sslMode: 'disable',
+    },
+  });
+  expect(mssql.statusCode).toBe(201);
+  mssqlDsId = mssql.json().id;
 });
 afterAll(() => t.close());
 
@@ -182,6 +200,131 @@ describe('templates', () => {
     expect(d.json().queries).toEqual([
       { key: 'b', mode: 'single', sql: 'select 3', datasourceId: dsId },
     ]);
+  });
+
+  it('PUT queries: MSSQL принимает bracket identifiers и отклоняет OPENROWSET без замены SQL', async () => {
+    const id = await createTemplate(t, admin, mssqlDsId);
+    const put = (sql: string) =>
+      t.app.inject({
+        method: 'PUT',
+        url: `/api/templates/${id}/queries`,
+        headers: { cookie: admin },
+        payload: [{ key: 'q', mode: 'list', sql, datasourceId: mssqlDsId }],
+      });
+    const safe = 'SELECT [INSERT] AS value FROM [table]';
+    expect((await put(safe)).statusCode).toBe(200);
+    const dangerous = await put("SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')");
+    expect(dangerous.statusCode).toBe(400);
+    expect(dangerous.json().error.message).toContain('openrowset');
+    const d = await t.app.inject({
+      method: 'GET',
+      url: `/api/templates/${id}`,
+      headers: { cookie: admin },
+    });
+    expect(d.json().queries).toEqual([
+      { key: 'q', mode: 'list', sql: safe, datasourceId: mssqlDsId },
+    ]);
+  });
+
+  it('PUT params: SQL списка использует фактический MSSQL kind', async () => {
+    const id = await createTemplate(t, admin, mssqlDsId);
+    const put = (sql: string) =>
+      t.app.inject({
+        method: 'PUT',
+        url: `/api/templates/${id}/params`,
+        headers: { cookie: admin },
+        payload: [
+          {
+            name: 'p',
+            label: 'P',
+            type: 'query',
+            required: false,
+            defaultValue: null,
+            options: null,
+            sql,
+            datasourceId: mssqlDsId,
+            multiple: false,
+          },
+        ],
+      });
+    expect((await put('SELECT [INSERT] AS value')).statusCode).toBe(200);
+    const dangerous = await put("SELECT * FROM OPENQUERY(linked, 'select 1')");
+    expect(dangerous.statusCode).toBe(400);
+    expect(dangerous.json().error.message).toContain('openquery');
+  });
+
+  it('import: после разрешения datasourceMap применяется MSSQL guard', async () => {
+    const safeId = await createTemplate(t, admin, mssqlDsId);
+    const safePut = await t.app.inject({
+      method: 'PUT',
+      url: `/api/templates/${safeId}/queries`,
+      headers: { cookie: admin },
+      payload: [
+        {
+          key: 'q',
+          mode: 'list',
+          sql: 'SELECT [INSERT] AS value FROM [table]',
+          datasourceId: mssqlDsId,
+        },
+      ],
+    });
+    expect(safePut.statusCode).toBe(200);
+    const exported = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates/export',
+      headers: { cookie: admin },
+      payload: { ids: [safeId] },
+    });
+    expect(exported.statusCode).toBe(200);
+    const safeBody = multipart(
+      {
+        decisions: JSON.stringify([
+          { index: 0, action: 'copy', datasourceMap: { 'mssql-metadata': mssqlDsId } },
+        ]),
+      },
+      { name: 'safe.crt.zip', data: exported.rawPayload },
+    );
+    const safeImport = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates/import',
+      headers: { cookie: admin, ...safeBody.headers },
+      payload: safeBody.payload,
+    });
+    expect(safeImport.statusCode).toBe(200);
+
+    const dangerousId = await createTemplate(t, admin, dsId, {
+      queries: [
+        {
+          key: 'q',
+          mode: 'list',
+          sql: "SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')",
+          datasourceId: dsId,
+        },
+      ],
+    });
+    const dangerousExport = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates/export',
+      headers: { cookie: admin },
+      payload: { ids: [dangerousId] },
+    });
+    expect(dangerousExport.statusCode).toBe(200);
+    const dangerousBody = multipart(
+      {
+        decisions: JSON.stringify([
+          { index: 0, action: 'copy', datasourceMap: { src: mssqlDsId } },
+        ]),
+      },
+      { name: 'dangerous.crt.zip', data: dangerousExport.rawPayload },
+    );
+    const dangerousImport = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates/import',
+      headers: { cookie: admin, ...dangerousBody.headers },
+      payload: dangerousBody.payload,
+    });
+    expect(dangerousImport.statusCode).toBe(400);
+    expect(dangerousImport.json().error.message).toContain('openrowset');
   });
 
   it('PUT params: default неверного типа → 400 с полем', async () => {

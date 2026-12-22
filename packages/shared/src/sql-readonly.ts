@@ -1,4 +1,4 @@
-import { isSqlIdentChar, scanSql } from './sql-scan';
+import { isSqlIdentChar, scanSql, type SqlDialect } from './sql-scan';
 
 export type ReadOnlySqlCheck = { ok: true } | { ok: false; found: string };
 
@@ -70,7 +70,28 @@ const FORBIDDEN_RE = new RegExp(
 );
 
 const FIRST_WORDS = new Set(['SELECT', 'WITH', 'VALUES', 'TABLE']);
+const MSSQL_FIRST_WORDS = new Set(['SELECT', 'WITH']);
 const FORBIDDEN_WORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'INTO']);
+const MSSQL_FORBIDDEN_WORDS = new Set([
+  'EXEC',
+  'EXECUTE',
+  'WAITFOR',
+  'USE',
+  'SET',
+  'DBCC',
+  'BACKUP',
+  'RESTORE',
+  'SHUTDOWN',
+  'RECONFIGURE',
+  'BULK',
+  'BEGIN',
+  'COMMIT',
+  'ROLLBACK',
+  'TRAN',
+  'TRANSACTION',
+  'LOCK',
+]);
+const MSSQL_FORBIDDEN_FUNCTIONS = new Set(['openrowset', 'opendatasource', 'openquery']);
 const LOCK_CLAUSES = [['UPDATE'], ['NO', 'KEY', 'UPDATE'], ['SHARE'], ['KEY', 'SHARE']];
 
 /** ident_start PostgreSQL: буква, `_` или не-ASCII символ. */
@@ -101,9 +122,9 @@ function decodeUnicodeEscapes(s: string): string {
   );
 }
 
-function tokenize(sql: string): Tok[] {
+function tokenize(sql: string, dialect: SqlDialect): Tok[] {
   const toks: Tok[] = [];
-  for (const seg of scanSql(sql)) {
+  for (const seg of scanSql(sql, dialect)) {
     const raw = sql.slice(seg.start, seg.end);
     if (seg.kind === 'lineComment' || seg.kind === 'blockComment') continue;
     if (seg.kind === 'string' || seg.kind === 'dollarString') {
@@ -111,6 +132,12 @@ function tokenize(sql: string): Tok[] {
       continue;
     }
     if (seg.kind === 'quotedIdent') {
+      if (raw.startsWith('[')) {
+        const closed = raw.length >= 2 && raw.endsWith(']');
+        const body = raw.slice(1, closed ? -1 : undefined).replaceAll(']]', ']');
+        toks.push({ t: 'name', v: body });
+        continue;
+      }
       const closed = raw.length >= 2 && raw.endsWith('"');
       const body = raw.slice(1, closed ? -1 : undefined).replaceAll('""', '"');
       const a = toks[toks.length - 2];
@@ -132,7 +159,7 @@ function tokenize(sql: string): Tok[] {
     let i = seg.start;
     while (i < seg.end) {
       const c = sql[i]!;
-      if (PG_SPACE.test(c)) {
+      if ((dialect === 'mssql' ? /\s/ : PG_SPACE).test(c)) {
         i++;
         continue;
       }
@@ -184,12 +211,15 @@ const fail = (found: string): ReadOnlySqlCheck => {
 };
 
 /**
- * Запрос только читает данные (§47.1): одна команда, начинается с SELECT/WITH/VALUES/TABLE/`(`,
- * без изменяющих слов, блокировок строк и функций из FORBIDDEN_SQL_FUNCTIONS. Содержимое строк,
- * комментариев и идентификаторов в кавычках словами не считается.
+ * Запрос только читает данные (§47.1): одна команда, без изменяющих слов и блокировок строк.
+ * PostgreSQL применяет FORBIDDEN_SQL_FUNCTIONS; MSSQL — denylist команд и внешнего/динамического
+ * доступа; generic откладывает правила конкретной СУБД до разрешения datasource kind.
  */
-export function checkReadOnlySql(sql: string): ReadOnlySqlCheck {
-  const toks = tokenize(sql);
+export function checkReadOnlySql(
+  sql: string,
+  dialect: SqlDialect = 'postgresql',
+): ReadOnlySqlCheck {
+  const toks = tokenize(sql, dialect);
   if (toks.length === 0) return fail('');
 
   const semi = toks.findIndex((x) => x.t === 'punct' && x.v === ';');
@@ -200,7 +230,8 @@ export function checkReadOnlySql(sql: string): ReadOnlySqlCheck {
   if (!first) return fail(';');
   const firstOk =
     (first.t === 'punct' && first.v === '(') ||
-    (first.t === 'word' && FIRST_WORDS.has(first.v.toUpperCase()));
+    (first.t === 'word' &&
+      (dialect === 'mssql' ? MSSQL_FIRST_WORDS : FIRST_WORDS).has(first.v.toUpperCase()));
   if (!firstOk)
     return fail(
       first.t === 'word' ? first.v.toUpperCase() : first.t === 'name' ? `"${first.v}"` : first.v,
@@ -217,6 +248,15 @@ export function checkReadOnlySql(sql: string): ReadOnlySqlCheck {
         if (lock) return fail(['FOR', ...lock].join(' '));
       }
       if (FORBIDDEN_WORDS.has(w)) return fail(w);
+      if (dialect === 'mssql') {
+        if (MSSQL_FORBIDDEN_WORDS.has(w)) return fail(w);
+        if (
+          w === 'OPEN' &&
+          ['ROWSET', 'DATASOURCE', 'QUERY'].includes(body[k + 1]?.v.toUpperCase() ?? '')
+        ) {
+          return fail(`open${body[k + 1]!.v.toLowerCase()}`);
+        }
+      }
     }
     if (x.t === 'name' && x.u && isWord(body[k + 1], 'UESCAPE')) return fail('UESCAPE');
     if (
@@ -225,7 +265,12 @@ export function checkReadOnlySql(sql: string): ReadOnlySqlCheck {
       body[k + 1]!.v === '('
     ) {
       const name = (x.t === 'param' ? x.v.slice(1) : x.v).toLowerCase();
-      if (FORBIDDEN_RE.test(name)) return fail(name);
+      if (dialect === 'postgresql' && FORBIDDEN_RE.test(name)) return fail(name);
+      if (
+        dialect === 'mssql' &&
+        (MSSQL_FORBIDDEN_FUNCTIONS.has(name) || name === 'sp_executesql' || /^xp_/.test(name))
+      )
+        return fail(name);
     }
   }
   return { ok: true };

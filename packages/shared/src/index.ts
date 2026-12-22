@@ -66,7 +66,7 @@ function readOnlyIssue(
   sql: string | null | undefined,
 ): { message: string; params: { found: string } } | null {
   if (!sql || !sql.trim()) return null;
-  const r = checkReadOnlySql(sql);
+  const r = checkReadOnlySql(sql, 'generic');
   return r.ok ? null : { message: 'v:sql.readOnlyOnly', params: { found: r.found } };
 }
 

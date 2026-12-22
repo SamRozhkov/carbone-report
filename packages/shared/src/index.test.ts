@@ -376,7 +376,7 @@ describe('только чтение в схемах (§47.2)', () => {
     expect(r.error!.issues.every((i) => i.message !== 'v:sql.readOnlyOnly')).toBe(true);
   });
 
-  it('TemplateParam query: запрещённая функция — issue у sql', () => {
+  it('TemplateParam query: общий DML — issue у sql', () => {
     const r = TemplateParam.safeParse({
       name: 'p',
       label: 'P',
@@ -384,13 +384,37 @@ describe('только чтение в схемах (§47.2)', () => {
       required: false,
       defaultValue: null,
       options: null,
-      sql: "select nextval('s') as value",
+      sql: 'with d as (delete from t) select 1',
       multiple: false,
       datasourceId: crypto.randomUUID(),
     });
     expect(issueOf(r)).toEqual([
-      { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'nextval' } },
+      { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'DELETE' } },
     ]);
+  });
+
+  it('схемы используют generic guard и не требуют PostgreSQL-синтаксис у MSSQL', () => {
+    expect(
+      TemplateQuery.safeParse({
+        key: 'q',
+        sql: 'SELECT [INSERT] FROM [table]',
+        mode: 'list',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: false,
+        defaultValue: null,
+        options: null,
+        sql: "select nextval('s') as value",
+        multiple: false,
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
   });
 
   it('TemplateParam query: пустой SQL — только sqlRequired', () => {

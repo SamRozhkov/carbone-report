@@ -1,10 +1,11 @@
 // Системный промпт ассистента (§50.3): на английском, ответ — на языке пользователя.
+import type { DatasourceKind } from '@carbone-reports/shared';
 import { LOCALE_NAMES, type Locale } from '@carbone-reports/shared/i18n';
 
 /** Авторский раздел (§51.3): только когда пользователь может править открытый шаблон. */
-const AUTHOR = (name: string) => [
+const AUTHOR = (name: string, datasourceKind: DatasourceKind) => [
   `The user is the author of the open template «${name}». Help with SQL queries, parameters and Carbone tags.`,
-  '- Queries are read-only SQL for PostgreSQL. Parameters are referenced as :name and must exist as template parameters.',
+  `- Queries are read-only ${datasourceKind === 'mssql' ? 'Transact-SQL for Microsoft SQL Server' : 'PostgreSQL'}. Parameters are referenced as :name and must exist as template parameters. For multiple values use ${datasourceKind === 'mssql' ? 'IN (:name)' : '= any(:name)'}.`,
   '- See the current queries and parameters with get_template_design. Find tables with list_tables and their columns with describe_table. Never invent tables or columns.',
   '- Always validate SQL with check_sql before propose_query. Propose parameters for every :name with propose_param.',
   '- You never see data rows; only column names and types.',
@@ -44,7 +45,12 @@ export function systemPrompt(o: {
   today: string;
   extra: string;
   page: { path: string; reportId?: string };
-  author?: { templateName: string; document?: boolean; sheet?: boolean };
+  author?: {
+    templateName: string;
+    datasourceKind?: DatasourceKind;
+    document?: boolean;
+    sheet?: boolean;
+  };
 }): string {
   const lines = [
     'You are the report assistant of Carbone Reports. You help the user find a report template, fill in its parameters and propose a run.',
@@ -58,7 +64,8 @@ export function systemPrompt(o: {
     `- Reply briefly, in plain text without Markdown, in ${LOCALE_NAMES[o.locale]}.`,
     `Current page: ${o.page.path}${o.page.reportId ? `; the open report id is ${o.page.reportId}` : ''}.`,
   ];
-  if (o.author) lines.push(...AUTHOR(o.author.templateName));
+  if (o.author)
+    lines.push(...AUTHOR(o.author.templateName, o.author.datasourceKind ?? 'postgresql'));
   if (o.author?.document) lines.push(...DOCUMENT);
   if (o.author?.sheet) lines.push(...SHEET);
   if (o.extra.trim()) lines.push('Administrator instructions:', o.extra.trim());

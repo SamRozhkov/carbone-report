@@ -17,7 +17,7 @@ type Handler = (req: Request) => Promise<unknown>;
 const TEMPLATE_ID = '11111111-1111-1111-1111-111111111111';
 const DATASOURCE_ID = '22222222-2222-2222-2222-222222222222';
 
-function fixture() {
+function fixture(kind: SourceAdapter['kind'] = 'postgresql') {
   const handlers = new Map<string, Handler>();
   const app = {
     get: (path: string, _options: unknown, handler: Handler) => handlers.set(path, handler),
@@ -46,7 +46,7 @@ function fixture() {
     ) => fn(session),
   );
   const adapter: SourceAdapter = {
-    kind: 'postgresql',
+    kind,
     testConnection: vi.fn(),
     withReadOnly: (sourceName, timeoutMs, fn) =>
       withReadOnly(sourceName, timeoutMs, fn) as ReturnType<typeof fn>,
@@ -115,6 +115,22 @@ describe('schema routes используют SourceSession', () => {
         ok: false,
         error: 'запрос: разрешены только запросы на чтение (SELECT); найдено: DELETE',
       });
+      expect(withReadOnly).not.toHaveBeenCalled();
+      expect(session[method]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['check', 'probe'] as const)(
+    '%s: MSSQL-specific forbidden SQL отклоняется до подключения',
+    async (method) => {
+      const { handlers, session, withReadOnly } = fixture('mssql');
+      const result = await handlers.get(`/api/templates/:id/queries/${method}`)!(
+        request({
+          body: { sql: "select * from openquery(linked, 'select 1')", datasourceId: DATASOURCE_ID },
+        }),
+      );
+
+      expect(result).toMatchObject({ ok: false });
       expect(withReadOnly).not.toHaveBeenCalled();
       expect(session[method]).not.toHaveBeenCalled();
     },

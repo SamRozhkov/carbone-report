@@ -210,6 +210,20 @@ describe('systemPrompt', () => {
     expect(systemPrompt({ locale: 'ru', today: 'x', extra: '', page })).not.toContain('check_sql');
   });
 
+  it.each([
+    ['mssql', 'Transact-SQL'],
+    ['postgresql', 'PostgreSQL'],
+  ] as const)('авторский SQL dialect для %s — %s', (datasourceKind, dialect) => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: { templateName: 'Счёт', datasourceKind },
+    });
+    expect(s).toContain(`read-only ${dialect}`);
+  });
+
   it('формирование в документе — только при author.document (§52.3)', () => {
     const page = { path: '/admin/templates/t1' };
     const base = { locale: 'ru' as const, today: 'x', extra: 'admin note', page };

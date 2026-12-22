@@ -73,6 +73,30 @@ describe('createPathChecker', () => {
     });
   });
 
+  it('кэш check различает одинаковый SQL на разных подключениях', async () => {
+    const sql = 'select name from shared_name';
+    const inject = vi.fn<Inject>(async () => ({
+      status: 200,
+      body: { ok: true, columns: [{ name: 'name', type: 'text' }] },
+    }));
+    const check = createPathChecker({
+      inject,
+      templateId: TID,
+      draft: {
+        datasourceId: DS,
+        queries: [
+          { key: 'a', mode: 'single', sql, datasourceId: DS },
+          { key: 'b', mode: 'single', sql, datasourceId: DS_ORDERS },
+        ],
+        params: [],
+      },
+    });
+    await expect(check('{d.a.name} {d.b.name}')).resolves.toBeNull();
+    expect(inject).toHaveBeenCalledTimes(2);
+    expect(inject).toHaveBeenCalledWith('POST', CHECK, { sql, datasourceId: DS });
+    expect(inject).toHaveBeenCalledWith('POST', CHECK, { sql, datasourceId: DS_ORDERS });
+  });
+
   it('список без индекса — ошибка с [i]', async () => {
     const e = await setup().check('{d.orders.name}');
     expect(e).toContain('d.orders[i]');
@@ -209,6 +233,37 @@ describe('createPathChecker: вложенные строки (§53.2)', () => {
         nested: [{ column: 'rows', columns: [] }],
       }).check('{d.groups[i].rows[i].anything}'),
     ).toBeNull();
+  });
+
+  it('кэш probe различает одинаковый SQL на разных подключениях', async () => {
+    const inject = vi.fn<Inject>(async (_m, url) => {
+      if (url === CHECK)
+        return {
+          status: 200,
+          body: { ok: true, columns: [{ name: 'rows', type: 'json' }] },
+        };
+      if (url === PROBE) return { status: 200, body: sampled };
+      return { status: 404, body: {} };
+    });
+    const check = createPathChecker({
+      inject,
+      templateId: TID,
+      draft: {
+        datasourceId: DS,
+        queries: [
+          { key: 'a', mode: 'list', sql: groupsSql, datasourceId: DS },
+          { key: 'b', mode: 'list', sql: groupsSql, datasourceId: DS_ORDERS },
+        ],
+        params: [],
+      },
+    });
+    await expect(check('{d.a[i].rows[i].sum} {d.b[i].rows[i].sum}')).resolves.toBeNull();
+    const probes = inject.mock.calls.filter((call) => call[1] === PROBE);
+    expect(probes).toHaveLength(2);
+    expect(probes.map((call) => call[2])).toEqual([
+      { sql: groupsSql, datasourceId: DS },
+      { sql: groupsSql, datasourceId: DS_ORDERS },
+    ]);
   });
 
   it('текст без вложенных сегментов не вызывает queries/probe', async () => {

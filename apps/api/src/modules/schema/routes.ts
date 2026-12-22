@@ -1,5 +1,10 @@
 // Схема источника, проверка SQL и пробная строка для авторов шаблонов (§51.2, §53.2).
-import { CheckQueryBody, checkReadOnlySql, IdParams } from '@carbone-reports/shared';
+import {
+  CheckQueryBody,
+  checkReadOnlySql,
+  type DatasourceKind,
+  IdParams,
+} from '@carbone-reports/shared';
 import type { Locale } from '@carbone-reports/shared/i18n';
 import { z } from 'zod';
 import type { App } from '../../app';
@@ -9,10 +14,14 @@ import type { Guards } from '../auth/guards';
 import { parseSqlParams, SqlParamError } from '../queries/sql-params';
 import { loadTemplate } from '../templates/service';
 
-function preflightDraft(sql: string, locale: Locale): { ok: false; error: string } | undefined {
+function preflightDraft(
+  sql: string,
+  locale: Locale,
+  kind: DatasourceKind,
+): { ok: false; error: string } | undefined {
   const what = text('sql.check');
   try {
-    const result = checkReadOnlySql(sql);
+    const result = checkReadOnlySql(sql, kind);
     if (!result.ok)
       throw new AppError('SQL_ERROR', 400, {
         key: 'sql.notReadOnly',
@@ -77,7 +86,7 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
     { ...pre, schema: { params: IdParams, body: CheckQueryBody } },
     async (req) => {
       const { adapter, name } = await source(req.params.id, req.body.datasourceId);
-      const invalid = preflightDraft(req.body.sql, req.locale);
+      const invalid = preflightDraft(req.body.sql, req.locale, adapter.kind);
       if (invalid) return invalid;
       return adapter.withReadOnly(name, timeout, (session) =>
         session.check({ sql: req.body.sql, locale: req.locale }),
@@ -91,7 +100,7 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
     { ...pre, schema: { params: IdParams, body: CheckQueryBody } },
     async (req) => {
       const { adapter, name } = await source(req.params.id, req.body.datasourceId);
-      const invalid = preflightDraft(req.body.sql, req.locale);
+      const invalid = preflightDraft(req.body.sql, req.locale, adapter.kind);
       if (invalid) return invalid;
       return adapter.withReadOnly(name, timeout, (session) =>
         session.probe({ sql: req.body.sql, locale: req.locale }),

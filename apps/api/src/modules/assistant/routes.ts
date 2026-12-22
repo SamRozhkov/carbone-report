@@ -166,6 +166,9 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
       );
       const { templateId, editor, path, reportId } = req.body.page;
       const author = await authorMode(deps, currentUser(req), templateId, editor);
+      const authorDatasourceKind = author
+        ? (await deps.sources.get(author.draft.datasourceId)).adapter.kind
+        : undefined;
       const toolCtx = {
         inject,
         deps,
@@ -228,7 +231,12 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
             // Только путь и id отчёта: черновик редактора в промпт не попадает.
             page: { path, reportId },
             author: author
-              ? { templateName: author.templateName, document: inDocument, sheet: inSheet }
+              ? {
+                  templateName: author.templateName,
+                  datasourceKind: authorDatasourceKind!,
+                  document: inDocument,
+                  sheet: inSheet,
+                }
               : undefined,
           }),
           history: req.body.messages,

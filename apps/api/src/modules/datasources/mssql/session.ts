@@ -1,10 +1,20 @@
 import { EventEmitter } from 'node:events';
-import { checkReadOnlySql } from '@carbone-reports/shared';
+import {
+  checkReadOnlySql,
+  scanSql,
+  type QueryCheck,
+  type QueryProbe,
+  type QueryProbeColumn,
+  type QueryProbeColumnType,
+} from '@carbone-reports/shared';
+import type { Locale } from '@carbone-reports/shared/i18n';
 import sql from 'mssql';
 import { reportTimeout, type Deadline } from '../../../lib/deadline';
-import { AppError, type Msg } from '../../../lib/errors';
+import { AppError, text, translateMsg, type Msg } from '../../../lib/errors';
+import { parseSqlParams, SqlParamError } from '../../queries/sql-params';
 import type { SourceSession } from '../adapter';
 import { redactMssqlSecrets } from './connection';
+import { describeTable, listTables } from './introspect';
 import { compileMssqlParams } from './sql-params';
 import { normalizeMssqlValue } from './values';
 
@@ -83,10 +93,6 @@ function assertMssqlReadOnly(what: Msg, statement: string): void {
     });
 }
 
-function unavailableMethod(): Promise<never> {
-  return Promise.reject(new Error('MSSQL schema methods are not implemented'));
-}
-
 function createMssqlSession(
   tx: MssqlTransactionLike,
   timeoutMs: number,
@@ -117,11 +123,142 @@ function createMssqlSession(
         throw mapMssqlError(what, error, secrets);
       });
     },
-    check: unavailableMethod,
-    probe: unavailableMethod,
-    listTables: unavailableMethod,
-    describeTable: unavailableMethod,
+    check: ({ sql: statement, locale }) => checkQuery(tx, timeoutMs, secrets, statement, locale),
+    probe: ({ sql: statement, locale }) => probeQuery(tx, timeoutMs, secrets, statement, locale),
+    listTables: (search) => listTables(tx, search),
+    describeTable: (ref) => describeTable(tx, ref),
   };
+}
+
+function stripTrailingSemicolon(statement: string): string {
+  const code = scanSql(statement, 'mssql').filter((segment) => segment.kind === 'code');
+  for (let index = code.length - 1; index >= 0; index--) {
+    const segment = code[index]!;
+    const body = statement.slice(segment.start, segment.end);
+    const trimmed = body.trimEnd();
+    if (!trimmed) continue;
+    if (!trimmed.endsWith(';')) break;
+    return (
+      statement.slice(0, segment.start + trimmed.length - 1) +
+      statement.slice(segment.start + trimmed.length)
+    );
+  }
+  return statement;
+}
+
+type DraftRecordset = Row[] & { columns?: Columns };
+type DraftFailure = { ok: false; error: string };
+
+async function runDraft<T>(
+  tx: MssqlTransactionLike,
+  timeoutMs: number,
+  secrets: readonly string[],
+  statement: string,
+  locale: Locale,
+  limit: 0 | 1,
+  fn: (recordset: DraftRecordset) => T,
+): Promise<T | DraftFailure> {
+  const what = text('sql.check');
+  try {
+    assertMssqlReadOnly(what, statement);
+    const parsed = parseSqlParams(statement);
+    let compiled: ReturnType<typeof compileMssqlParams>;
+    try {
+      compiled = compileMssqlParams(
+        stripTrailingSemicolon(statement),
+        Object.fromEntries(parsed.names.map((name) => [name, null])),
+      );
+    } catch (error) {
+      throw mapMssqlError(what, error, secrets);
+    }
+    const request = tx.request({ requestTimeout: Math.floor(timeoutMs) });
+    for (const input of compiled.inputs) request.input(input.name, input.value);
+    let recordset: DraftRecordset;
+    try {
+      const result = (await request.query(
+        `SELECT TOP (${limit}) * FROM (\n${compiled.text}\n) AS q`,
+      )) as { recordset?: DraftRecordset };
+      recordset = result.recordset ?? Object.assign([], { columns: {} });
+    } catch (error) {
+      throw mapMssqlError(what, error, secrets);
+    }
+    return fn(recordset);
+  } catch (error) {
+    if (error instanceof SqlParamError)
+      return { ok: false, error: translateMsg(locale, { key: error.key }) };
+    if (error instanceof AppError && (error.code === 'SQL_ERROR' || error.code === 'TIMEOUT'))
+      return { ok: false, error: error.textIn(locale) };
+    throw error;
+  }
+}
+
+function draftType(column: Column): string {
+  const name = (column.type as { name?: unknown } | undefined)?.name;
+  return typeof name === 'string' ? name.toLowerCase() : 'unknown';
+}
+
+function checkQuery(
+  tx: MssqlTransactionLike,
+  timeoutMs: number,
+  secrets: readonly string[],
+  statement: string,
+  locale: Locale,
+): ReturnType<SourceSession['check']> {
+  return runDraft(tx, timeoutMs, secrets, statement, locale, 0, (recordset) => ({
+    ok: true as const,
+    columns: Object.values(recordset.columns ?? {}).map((column) => ({
+      name: column.name,
+      type: draftType(column),
+    })),
+  })) as Promise<QueryCheck>;
+}
+
+const PROBE_ITEMS = 50;
+const PROBE_KEYS = 50;
+
+function probeType(value: unknown): QueryProbeColumnType {
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (value instanceof Date || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)))
+    return 'date';
+  return 'text';
+}
+
+function nestedColumns(items: unknown[]): QueryProbeColumn[] {
+  const types = new Map<string, QueryProbeColumnType | null>();
+  for (const item of items.slice(0, PROBE_ITEMS)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    for (const [name, value] of Object.entries(item)) {
+      if (!types.has(name)) {
+        if (types.size >= PROBE_KEYS) continue;
+        types.set(name, null);
+      }
+      if (types.get(name) === null && value !== null && value !== undefined)
+        types.set(name, probeType(value));
+    }
+  }
+  return [...types].map(([name, type]) => ({ name, type: type ?? 'text' }));
+}
+
+function probeQuery(
+  tx: MssqlTransactionLike,
+  timeoutMs: number,
+  secrets: readonly string[],
+  statement: string,
+  locale: Locale,
+): ReturnType<SourceSession['probe']> {
+  return runDraft(tx, timeoutMs, secrets, statement, locale, 1, (recordset) => {
+    const row = recordset[0];
+    const nested = row
+      ? Object.values(recordset.columns ?? {})
+          .filter((column) => Array.isArray(row[column.name]))
+          .map((column) => ({
+            column: column.name,
+            columns: nestedColumns(row[column.name] as unknown[]),
+          }))
+      : [];
+    return { ok: true as const, sampled: row !== undefined, nested };
+  }) as Promise<QueryProbe>;
 }
 
 async function readQuery(

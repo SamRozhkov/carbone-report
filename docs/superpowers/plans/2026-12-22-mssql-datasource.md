@@ -89,7 +89,8 @@ interface SourceAdapter {
 }
 ```
 
-- Produces `SourceSession.execute({ what, sql, params, limit, deadline })`, `.check(input)`, `.probe(input)`, `.introspect(input)`; execute возвращает `{ columns, rows, truncated }`.
+- Produces `SourceSession.execute({ what, sql, params, limit, deadline })`, `.check(input)`, `.probe(input)`, `.listTables(search?: string)`, `.describeTable(ref: string)`; execute возвращает `{ columns, rows, truncated }`.
+- Produces внутренний `DatasourceConnection`: kind/host/port/database/username/password/sslMode/sslCa.
 - `SourcePools.get(id): Promise<{ adapter: SourceAdapter; name: string }>`; executor и schema routes используют только этот контракт.
 
 - [ ] **Step 1: Write failing adapter contract tests**

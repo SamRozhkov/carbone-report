@@ -351,10 +351,17 @@ async function readQuery(
     }
     try {
       const wholeJson = Object.keys(columns).length === 1 && columns[MSSQL_JSON_RECORDSET_COLUMN];
-      const values = wholeJson ? { [MSSQL_JSON_RECORDSET_COLUMN]: row } : row;
+      if (wholeJson) {
+        const value = row[MSSQL_JSON_RECORDSET_COLUMN];
+        rows.push({
+          [MSSQL_JSON_RECORDSET_COLUMN]:
+            value === '' || value === null ? [] : materializeMssqlJson(value),
+        });
+        return;
+      }
       rows.push(
         Object.fromEntries(
-          Object.entries(values).map(([name, value]) => [
+          Object.entries(row).map(([name, value]) => [
             name,
             jsonColumns.has(name)
               ? materializeMssqlJson(value)

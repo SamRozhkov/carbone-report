@@ -584,6 +584,49 @@ describe('реальный SQL Server 2022 через API', () => {
     }
   });
 
+  it('FOR JSON сохраняет unsafe BIGINT/DECIMAL, safe numbers, WITHOUT_ARRAY_WRAPPER и empty results', async () => {
+    const values = `SELECT
+      CAST(9223372036854775807 AS BIGINT) AS unsafeBigInt,
+      CAST('12345678901234567890.1234567890' AS DECIMAL(38,10)) AS unsafeDecimal,
+      CAST(42 AS INT) AS safeInt,
+      CAST(1.25 AS DECIMAL(3,2)) AS safeDecimal`;
+    const expected = {
+      unsafeBigInt: '9223372036854775807',
+      unsafeDecimal: '12345678901234567890.1234567890',
+      safeInt: 42,
+      safeDecimal: 1.25,
+    };
+    const jsonRecordset = 'JSON_F52E2B61-18A1-11d1-B105-00805F49916B';
+
+    const direct = await runQuery(`${values} FOR JSON PATH`);
+    expect(direct.statusCode, direct.body).toBe(200);
+    expect(direct.json().rows).toEqual([{ [jsonRecordset]: [expected] }]);
+
+    const nested = await runQuery(`SELECT (${values} FOR JSON PATH) AS rows`);
+    expect(nested.statusCode, nested.body).toBe(200);
+    expect(nested.json().rows).toEqual([{ rows: [expected] }]);
+
+    const object = await runQuery(`${values} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER`);
+    expect(object.statusCode, object.body).toBe(200);
+    expect(object.json().rows).toEqual([{ [jsonRecordset]: expected }]);
+
+    const nestedObject = await runQuery(
+      `SELECT (${values} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS rows`,
+    );
+    expect(nestedObject.statusCode, nestedObject.body).toBe(200);
+    expect(nestedObject.json().rows).toEqual([{ rows: expected }]);
+
+    const emptyDirect = await runQuery('SELECT id FROM dbo.items WHERE 1 = 0 FOR JSON PATH');
+    expect(emptyDirect.statusCode, emptyDirect.body).toBe(200);
+    expect(emptyDirect.json().rows).toEqual([{ [jsonRecordset]: [] }]);
+
+    const emptyNested = await runQuery(
+      'SELECT (SELECT id FROM dbo.items WHERE 1 = 0 FOR JSON PATH) AS rows',
+    );
+    expect(emptyNested.statusCode, emptyNested.body).toBe(200);
+    expect(emptyNested.json().rows).toEqual([{ rows: [] }]);
+  });
+
   it('FOR JSON материализуется в execute/probe без разбора ordinary text; streaming maxRows сохраняется', async () => {
     const direct = await runQuery('SELECT id AS value FROM dbo.items WHERE id = 1 FOR JSON PATH');
     expect(direct.statusCode, direct.body).toBe(200);

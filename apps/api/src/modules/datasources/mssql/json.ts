@@ -1,4 +1,5 @@
 import { scanSql } from '@carbone-reports/shared';
+import { safeNumber } from './values';
 
 export const MSSQL_JSON_RECORDSET_COLUMN = 'JSON_F52E2B61-18A1-11d1-B105-00805F49916B';
 
@@ -68,9 +69,6 @@ export function findMssqlJsonColumns(sql: string): ReadonlySet<string> {
       depth--;
     }
     if (close < 0) continue;
-    if (sqlTokens.slice(index + 3, close).some((token) => isWord(token, 'WITHOUT_ARRAY_WRAPPER')))
-      continue;
-
     let alias = close + 1;
     if (isWord(sqlTokens[alias], 'AS')) alias++;
     const token = sqlTokens[alias];
@@ -79,14 +77,26 @@ export function findMssqlJsonColumns(sql: string): ReadonlySet<string> {
   return columns;
 }
 
+type JsonReviverContext = { source?: string };
+const parseJson = JSON.parse as (
+  text: string,
+  reviver: (key: string, value: unknown, context?: JsonReviverContext) => unknown,
+) => unknown;
+
+function parseLossless(text: string): unknown {
+  return parseJson(text, (_key, value, context) => {
+    if (typeof value !== 'number') return value;
+    if (typeof context?.source !== 'string') throw new Error('JSON number source is unavailable');
+    return safeNumber(context.source);
+  });
+}
+
 export function materializeMssqlJson(value: unknown): unknown {
   if (value === null) return [];
   if (typeof value !== 'string') return value;
   try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed)) throw new Error('not an array');
-    return parsed;
+    return parseLossless(value);
   } catch {
-    throw new Error('Failed to materialize an MSSQL FOR JSON PATH array');
+    throw new Error('Failed to materialize MSSQL JSON');
   }
 }

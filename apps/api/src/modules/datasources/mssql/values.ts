@@ -65,7 +65,7 @@ function typeName(type: unknown): string {
   return '';
 }
 
-function safeNumber(value: unknown): unknown {
+export function safeNumber(value: unknown): unknown {
   if (value === null) return null;
   const n = Number(value);
   if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return value;

@@ -45,9 +45,9 @@ describe('mssqlPoolConfig', () => {
     });
   });
 
-  it('ограничивает Tedious pool пятью соединениями и включает driver JSON materialization', () => {
+  it('ограничивает Tedious pool пятью соединениями и отключает lossy native JSON pre-parsing', () => {
     expect(mssqlPoolConfig(connection).pool).toMatchObject({ min: 0, max: 5 });
-    expect(mssqlPoolConfig(connection).parseJSON).toBe(true);
+    expect(mssqlPoolConfig(connection).parseJSON).toBe(false);
   });
 });
 

@@ -24,7 +24,7 @@ export function mssqlPoolConfig(c: MssqlConnection): sql.config {
     connectionTimeout: 5000,
     requestTimeout: 15_000,
     stream: true,
-    parseJSON: true,
+    parseJSON: false,
     options: {
       encrypt: c.sslMode !== 'disable',
       trustServerCertificate: c.sslMode === 'require',

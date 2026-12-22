@@ -1,8 +1,9 @@
 import { EventEmitter } from 'node:events';
 import sql from 'mssql';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LOCALES } from '@carbone-reports/shared/i18n';
 import { Deadline } from '../../../lib/deadline';
-import { AppError, text } from '../../../lib/errors';
+import { AppError, text, translateMsg } from '../../../lib/errors';
 import type { SourceSession } from '../adapter';
 import { withMssqlReadOnly } from './session';
 
@@ -66,9 +67,9 @@ class FakePool {
   }
 }
 
-async function withSession(
+async function withSession<T>(
   tx: FakeTransaction,
-  fn: (session: SourceSession) => Promise<unknown>,
+  fn: (session: SourceSession) => Promise<T>,
   secret = 'super-secret-password',
 ) {
   const pool = new FakePool(tx);
@@ -130,6 +131,16 @@ describe('MSSQL streaming session', () => {
     expect(tx.requests).toHaveLength(0);
   });
 
+  it.each(LOCALES)('sql.tooManyInputs в %s не содержит unresolved placeholders', (locale) => {
+    const rendered = translateMsg(locale, {
+      key: 'sql.error',
+      params: { what: text('sql.check'), message: text('sql.tooManyInputs') },
+    });
+    expect(rendered).toContain(translateMsg(locale, { key: 'sql.check' }));
+    expect(rendered).toContain('2100');
+    expect(rendered).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+
   it('стримит recordset/row и нормализует значения по Tedious column type', async () => {
     const streamingTx = new FakeTransaction();
     const originalRequest = streamingTx.request.bind(streamingTx);
@@ -150,6 +161,70 @@ describe('MSSQL streaming session', () => {
       columns: ['value'],
       rows: [{ value: '9007199254740992' }],
       truncated: false,
+    });
+  });
+
+  it('материализует только SQL-marked FOR JSON PATH columns, не ordinary JSON text', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit('recordset', {
+          rows: { name: 'rows', type: sql.TYPES.NVarChar },
+          ordinary: { name: 'ordinary', type: sql.TYPES.NVarChar },
+        });
+        req.emit('row', {
+          rows: '[{"sum":10.25}]',
+          ordinary: '[{"sum":20}]',
+        });
+      };
+      return request;
+    };
+    const { result } = await withSession(tx, (session) =>
+      session.execute({
+        what,
+        sql: `SELECT
+          (SELECT amount AS [sum] FROM detail FOR JSON PATH) AS rows,
+          N'ordinary' AS ordinary
+          FROM groups`,
+        params: {},
+        limit: 10,
+      }),
+    );
+    expect(result.rows).toEqual([{ rows: [{ sum: 10.25 }], ordinary: '[{"sum":20}]' }]);
+  });
+
+  it('probe обнаруживает nested columns в FOR JSON PATH', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.query = async () => ({
+        recordset: Object.assign([{ rows: '[{"date":"2026-01-02","sum":10.25}]' }], {
+          columns: { rows: { name: 'rows', type: sql.TYPES.NVarChar } },
+        }),
+      });
+      return request;
+    };
+    const { result } = await withSession(tx, (session) =>
+      session.probe({
+        sql: 'SELECT (SELECT amount AS [sum] FROM detail FOR JSON PATH) AS rows FROM groups',
+        locale: 'ru',
+      }),
+    );
+    expect(result).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [
+        {
+          column: 'rows',
+          columns: [
+            { name: 'date', type: 'date' },
+            { name: 'sum', type: 'number' },
+          ],
+        },
+      ],
     });
   });
 

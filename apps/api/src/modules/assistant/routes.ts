@@ -229,9 +229,10 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
                     ...authorCtx,
                     snapshot: authorCtx.draft.sheet,
                     checkPaths: createPathChecker(authorCtx),
-                    datasourceKind: [...authorDatasourceKinds.values()].includes('mssql')
-                      ? 'mssql'
-                      : 'postgresql',
+                    datasourceKind:
+                      new Set(authorDatasourceKinds.values()).size > 1
+                        ? 'mixed'
+                        : authorDatasourceKind!,
                   }),
                 ]
               : []),

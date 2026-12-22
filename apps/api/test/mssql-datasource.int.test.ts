@@ -60,6 +60,19 @@ function preview(id: string, params: Record<string, unknown>) {
   });
 }
 
+const GROUPED_JSON_SQL = `SELECT
+  g.name AS contractor,
+  (
+    SELECT CAST('2026-01-02' AS DATE) AS [date], i.amount AS [sum]
+    FROM dbo.items AS i
+    WHERE i.name = g.name
+    ORDER BY [date]
+    FOR JSON PATH
+  ) AS rows
+FROM dbo.items AS g
+GROUP BY g.name
+ORDER BY g.name`;
+
 const toolCall = (name: string, args: object) => ({
   content: null,
   tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
@@ -571,6 +584,143 @@ describe('реальный SQL Server 2022 через API', () => {
     }
   });
 
+  it('FOR JSON материализуется в execute/probe без разбора ordinary text; streaming maxRows сохраняется', async () => {
+    const direct = await runQuery('SELECT id AS value FROM dbo.items WHERE id = 1 FOR JSON PATH');
+    expect(direct.statusCode, direct.body).toBe(200);
+    const jsonRecordset = 'JSON_F52E2B61-18A1-11d1-B105-00805F49916B';
+    expect(direct.json()).toEqual({
+      columns: [jsonRecordset],
+      rows: [{ [jsonRecordset]: [{ value: 1 }] }],
+      truncated: false,
+    });
+
+    const ordinary = await runQuery(`SELECT N'[{"ordinary":true}]' AS rows`);
+    expect(ordinary.statusCode, ordinary.body).toBe(200);
+    expect(ordinary.json().rows).toEqual([{ rows: '[{"ordinary":true}]' }]);
+
+    const nested = await runQuery(GROUPED_JSON_SQL);
+    expect(nested.statusCode, nested.body).toBe(200);
+    expect(nested.json().rows[0]).toEqual({
+      contractor: 'Альфа',
+      rows: [{ date: '2026-01-02', sum: 10.25 }],
+    });
+    expect(nested.json().rows.every((row: { rows: unknown }) => Array.isArray(row.rows))).toBe(
+      true,
+    );
+
+    const probed = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/probe`,
+      headers: { cookie: admin },
+      payload: { sql: GROUPED_JSON_SQL, datasourceId },
+    });
+    expect(probed.statusCode, probed.body).toBe(200);
+    expect(probed.json()).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [
+        {
+          column: 'rows',
+          columns: [
+            { name: 'date', type: 'date' },
+            { name: 'sum', type: 'number' },
+          ],
+        },
+      ],
+    });
+
+    const streamed = await runQuery(`SELECT TOP (60) a.object_id AS id,
+      (SELECT 1 AS value FOR JSON PATH) AS rows
+      FROM sys.all_objects a ORDER BY a.object_id`);
+    expect(streamed.statusCode, streamed.body).toBe(200);
+    expect(streamed.json().truncated).toBe(true);
+    expect(streamed.json().rows).toHaveLength(50);
+    expect(Array.isArray(streamed.json().rows[0].rows)).toBe(true);
+  });
+
+  it('MSSQL grouped sheet proposal использует реальный probe и генерирует nested tags', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates',
+      headers: { cookie: admin },
+      payload: { name: 'MSSQL grouped sheet', datasourceId, blank: 'xlsx' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    let step = 0;
+    const llm = await fakeLlm(() => ({
+      message:
+        step++ === 0
+          ? toolCall('propose_sheet', {
+              title: 'Реестр',
+              table: {
+                key: 'groups',
+                group: [{ column: 'contractor', label: 'Контрагент' }],
+                rows: 'rows',
+                columns: [
+                  { column: 'date', label: 'Дата', type: 'date' },
+                  { column: 'sum', label: 'Сумма', type: 'decimal' },
+                ],
+                subtotal: ['sum'],
+                total: ['sum'],
+              },
+              explanation: 'Сгруппированный реестр',
+            })
+          : { content: 'Готово' },
+    }));
+    const originalAutomation = t.deps.documentAutomation;
+    t.deps.documentAutomation = async () => true;
+    try {
+      const enabled = await t.app.inject({
+        method: 'PUT',
+        url: '/api/admin/assistant',
+        headers: { cookie: admin },
+        payload: {
+          enabled: true,
+          baseUrl: llm.url,
+          model: 'm',
+          apiKey: 'k',
+          extraInstructions: '',
+        },
+      });
+      expect(enabled.statusCode, enabled.body).toBe(204);
+      const response = await t.app.inject({
+        method: 'POST',
+        url: '/api/assistant/chat',
+        headers: { cookie: admin },
+        payload: {
+          messages: [{ role: 'user', content: 'Сделай группы' }],
+          page: {
+            path: `/admin/templates/${id}`,
+            templateId: id,
+            editor: {
+              datasourceId,
+              queries: [{ key: 'groups', mode: 'list', sql: GROUPED_JSON_SQL, datasourceId }],
+              params: [],
+              documentAutomation: true,
+              sheet: {
+                name: 'Лист1',
+                cells: [{ ref: 'A1', text: 'Реестр' }],
+                usedRange: 'A1',
+                active: 'A1',
+                truncated: false,
+              },
+            },
+          },
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().cards).toHaveLength(1);
+      expect(response.json().cards[0]).toMatchObject({ type: 'sheet', key: 'groups' });
+      expect(response.json().cards[0].layout.cells).toContainEqual(
+        expect.objectContaining({ value: '{d.groups[i].rows[i].sum:formatN(2)}' }),
+      );
+    } finally {
+      t.deps.documentAutomation = originalAutomation;
+      await llm.close();
+    }
+  });
+
   it('AI author tools и prompt используют MSSQL dialect без строк данных', async () => {
     const sent: string[] = [];
     let step = 0;
@@ -646,8 +796,19 @@ describe('реальный SQL Server 2022 через API', () => {
     });
     expect(pgDatasource.statusCode, pgDatasource.body).toBe(201);
     const pgDatasourceId = pgDatasource.json().id as string;
-    const id = await createTemplate(t, admin, pgDatasourceId, {
-      queries: [
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates',
+      headers: { cookie: admin },
+      payload: { name: 'Mixed sheet', datasourceId: pgDatasourceId, blank: 'xlsx' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    const saved = await t.app.inject({
+      method: 'PUT',
+      url: `/api/templates/${id}/queries`,
+      headers: { cookie: admin },
+      payload: [
         {
           key: 'ms_rows',
           mode: 'list',
@@ -656,11 +817,14 @@ describe('реальный SQL Server 2022 через API', () => {
         },
       ],
     });
+    expect(saved.statusCode, saved.body).toBe(200);
     const sent: string[] = [];
     const llm = await fakeLlm((body) => {
-      sent.push(JSON.stringify(body.messages));
+      sent.push(JSON.stringify(body));
       return { message: { content: 'Готово' } };
     });
+    const originalAutomation = t.deps.documentAutomation;
+    t.deps.documentAutomation = async () => true;
     try {
       const enabled = await t.app.inject({
         method: 'PUT',
@@ -695,6 +859,14 @@ describe('реальный SQL Server 2022 через API', () => {
                 },
               ],
               params: [],
+              documentAutomation: true,
+              sheet: {
+                name: 'Лист1',
+                cells: [{ ref: 'A1', text: 'Смешанный реестр' }],
+                usedRange: 'A1',
+                active: 'A1',
+                truncated: false,
+              },
             },
           },
         },
@@ -704,7 +876,11 @@ describe('реальный SQL Server 2022 через API', () => {
       expect(prompt).toContain('ms_rows = Transact-SQL');
       expect(prompt).toContain(`${pgDatasourceId} = PostgreSQL`);
       expect(prompt).toContain(`${datasourceId} = Transact-SQL`);
+      expect(prompt).toContain(
+        'json_agg for PostgreSQL or FOR JSON PATH for MSSQL, according to the selected query datasource',
+      );
     } finally {
+      t.deps.documentAutomation = originalAutomation;
       await llm.close();
     }
   });

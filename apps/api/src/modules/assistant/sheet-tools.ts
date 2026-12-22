@@ -79,7 +79,16 @@ const SHEET_COLUMN_ITEMS = {
   required: ['column', 'label'],
 };
 
-const sheetSpecs = (datasourceKind: DatasourceKind): ToolSpec[] => [
+type SheetDialect = DatasourceKind | 'mixed';
+
+const nestedSql = (dialect: SheetDialect) =>
+  dialect === 'mixed'
+    ? 'json_agg for PostgreSQL or FOR JSON PATH for MSSQL, according to the selected query datasource'
+    : dialect === 'mssql'
+      ? 'FOR JSON PATH'
+      : 'json_agg';
+
+const sheetSpecs = (datasourceKind: SheetDialect): ToolSpec[] => [
   {
     type: 'function',
     function: {
@@ -93,7 +102,7 @@ const sheetSpecs = (datasourceKind: DatasourceKind): ToolSpec[] => [
     type: 'function',
     function: {
       name: 'propose_sheet',
-      description: `Propose the whole active sheet built from scratch (a card; the author replaces the sheet with a button): optional title, label/value rows above the table, and a table of a list-mode query. The server builds the cells, Carbone tags, number and date formats, totals and subtotals (Carbone aggregators, no Excel formulas). Simple table: key and columns (total optional). Table with subtotals: the query returns one row per group with the group columns and a nested array of rows (${datasourceKind === 'mssql' ? 'FOR JSON PATH' : 'json_agg'}); set group, rows, columns of the nested rows, subtotal and total optional.`,
+      description: `Propose the whole active sheet built from scratch (a card; the author replaces the sheet with a button): optional title, label/value rows above the table, and a table of a list-mode query. The server builds the cells, Carbone tags, number and date formats, totals and subtotals (Carbone aggregators, no Excel formulas). Simple table: key and columns (total optional). Table with subtotals: the query returns one row per group with the group columns and a nested array of rows (${nestedSql(datasourceKind)}); set group, rows, columns of the nested rows, subtotal and total optional.`,
       parameters: {
         type: 'object',
         properties: {
@@ -159,7 +168,7 @@ const sheetSpecs = (datasourceKind: DatasourceKind): ToolSpec[] => [
     type: 'function',
     function: {
       name: 'propose_sheet_replacements',
-      description: `Turn the filled-in active sheet (an example report with real values) into a template (a card; the author applies chosen items with a button). Row numbers and A1 addresses are as in get_sheet. items: a value in a cell outside the data rows (title, header fields, notes) → Carbone tag, replaced only in that cell. table: the data rows of the example collapse into one repeated row of a list-mode query (the server builds the [i] and [i+1] rows and keeps the formatting of the example); totals: Carbone aggregators in the totals row; grouped: groups with subtotals, the query returns one row per group with the group columns and a nested array of rows (${datasourceKind === 'mssql' ? 'FOR JSON PATH' : 'json_agg'}). If groups are not recognised, describe the table as simple and say so in explanation. Data rows are rebuilt as whole sheet rows: content beside the table in those rows (outside the header width) is lost — if there is any, warn the author in explanation.`,
+      description: `Turn the filled-in active sheet (an example report with real values) into a template (a card; the author applies chosen items with a button). Row numbers and A1 addresses are as in get_sheet. items: a value in a cell outside the data rows (title, header fields, notes) → Carbone tag, replaced only in that cell. table: the data rows of the example collapse into one repeated row of a list-mode query (the server builds the [i] and [i+1] rows and keeps the formatting of the example); totals: Carbone aggregators in the totals row; grouped: groups with subtotals, the query returns one row per group with the group columns and a nested array of rows (${nestedSql(datasourceKind)}). If groups are not recognised, describe the table as simple and say so in explanation. Data rows are rebuilt as whole sheet rows: content beside the table in those rows (outside the header width) is lost — if there is any, warn the author in explanation.`,
       parameters: {
         type: 'object',
         properties: {
@@ -238,7 +247,7 @@ const sheetSpecs = (datasourceKind: DatasourceKind): ToolSpec[] => [
                     items: { type: 'string' },
                   },
                   rows: str(
-                    `The query column holding the nested array of rows (${datasourceKind === 'mssql' ? 'FOR JSON PATH' : 'json_agg'})`,
+                    `The query column holding the nested array of rows (${nestedSql(datasourceKind)})`,
                   ),
                   columns: {
                     type: 'array',
@@ -503,7 +512,7 @@ export function createSheetTools(
     draft: EditorDraft;
     snapshot: SheetSnapshot | undefined;
     checkPaths: PathChecker;
-    datasourceKind?: DatasourceKind;
+    datasourceKind?: SheetDialect;
   },
 ): AgentTools {
   const { templateId, templateName, checkPaths } = ctx;

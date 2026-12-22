@@ -15,6 +15,7 @@ import { parseSqlParams, SqlParamError } from '../../queries/sql-params';
 import type { SourceSession } from '../adapter';
 import { redactMssqlSecrets } from './connection';
 import { describeTable, listTables } from './introspect';
+import { findMssqlJsonColumns, materializeMssqlJson, MSSQL_JSON_RECORDSET_COLUMN } from './json';
 import { compileMssqlParams } from './sql-params';
 import { normalizeMssqlValue } from './values';
 
@@ -117,7 +118,13 @@ function createMssqlSession(
         requestTimeout: Math.floor(deadline ? deadline.cap(timeoutMs) : timeoutMs),
       });
       for (const input of compiled.inputs) request.input(input.name, input.value);
-      return readQuery(request, compiled.text, limit, deadline).catch((error) => {
+      return readQuery(
+        request,
+        compiled.text,
+        limit,
+        deadline,
+        findMssqlJsonColumns(statement),
+      ).catch((error) => {
         throw mapMssqlError(what, error, secrets);
       });
     },
@@ -231,6 +238,10 @@ async function runDraft<T>(
         `SELECT TOP (${limit}) * FROM (\n${compiled.text}\n) AS q`,
       )) as { recordset?: DraftRecordset };
       recordset = result.recordset ?? Object.assign([], { columns: {} });
+      const jsonColumns = findMssqlJsonColumns(statement);
+      for (const row of recordset) {
+        for (const column of jsonColumns) row[column] = materializeMssqlJson(row[column]);
+      }
     } catch (error) {
       throw mapMssqlError(what, error, secrets);
     }
@@ -318,6 +329,7 @@ async function readQuery(
   statement: string,
   limit: number,
   deadline: Deadline | undefined,
+  jsonColumns: ReadonlySet<string>,
 ): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
   const rows: Row[] = [];
   const errors: unknown[] = [];
@@ -337,14 +349,23 @@ async function readQuery(
       request.cancel();
       return;
     }
-    rows.push(
-      Object.fromEntries(
-        Object.entries(row).map(([name, value]) => [
-          name,
-          normalizeMssqlValue(value, columns[name]?.type),
-        ]),
-      ),
-    );
+    try {
+      const wholeJson = Object.keys(columns).length === 1 && columns[MSSQL_JSON_RECORDSET_COLUMN];
+      const values = wholeJson ? { [MSSQL_JSON_RECORDSET_COLUMN]: row } : row;
+      rows.push(
+        Object.fromEntries(
+          Object.entries(values).map(([name, value]) => [
+            name,
+            jsonColumns.has(name)
+              ? materializeMssqlJson(value)
+              : normalizeMssqlValue(value, columns[name]?.type),
+          ]),
+        ),
+      );
+    } catch (error) {
+      errors.push(error);
+      request.cancel();
+    }
   });
   request.on('error', (error: unknown) => {
     errors.push(error);

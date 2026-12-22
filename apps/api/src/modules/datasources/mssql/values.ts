@@ -2,9 +2,12 @@ import { createRequire } from 'node:module';
 import type { readValue } from 'tedious/lib/value-parser.js';
 
 const OFFSET = Symbol.for('carbone-reports.mssql.datetimeoffset');
+const PARSER_HOOK = Symbol.for('carbone-reports.mssql.value-parser');
 const require = createRequire(import.meta.url);
-const parser = require('tedious/lib/value-parser.js') as { readValue: typeof readValue };
-let preserving = false;
+const parser = require('tedious/lib/value-parser.js') as {
+  readValue: typeof readValue;
+  [PARSER_HOOK]?: boolean;
+};
 
 type Metadata = Parameters<typeof readValue>[2];
 type BufferArg = Parameters<typeof readValue>[0];
@@ -33,7 +36,7 @@ function exactDecimal(buffer: BufferArg, offset: number, scale: number): Result 
 
 /** Tedious otherwise rounds DECIMAL to number and discards the offset component of DATETIMEOFFSET. */
 export function preserveTediousValues(): void {
-  if (preserving) return;
+  if (parser[PARSER_HOOK]) return;
   const original = parser.readValue;
   parser.readValue = (buffer, offset, metadata: Metadata, options) => {
     const type = metadata.type.name;
@@ -48,7 +51,7 @@ export function preserveTediousValues(): void {
     }
     return result;
   };
-  preserving = true;
+  Object.defineProperty(parser, PARSER_HOOK, { value: true });
 }
 
 function typeName(type: unknown): string {

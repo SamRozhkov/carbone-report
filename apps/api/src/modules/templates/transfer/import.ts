@@ -393,17 +393,6 @@ export async function previewImport(
   const { manifest } = await readTransferArchive(zip);
   const lookup = await loadLookup(deps, manifest, actor);
   const templates = planImport(manifest, lookup, actor, locale);
-  for (const item of templates) {
-    const datasourceMap = Object.fromEntries(
-      item.datasources.flatMap((d) => (d.match ? [[d.name, d.match]] : [])),
-    );
-    assertImportSqlReadOnly(
-      manifest,
-      { index: item.index, name: item.name, datasourceMap },
-      lookup.datasourceKindsById,
-      locale,
-    );
-  }
   return { appVersion: manifest.appVersion, exportedAt: manifest.exportedAt, templates };
 }
 

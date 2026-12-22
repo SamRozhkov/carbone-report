@@ -748,7 +748,7 @@ importing templates from an archive and before execution, a query is checked. Fo
 
 Put a PostgreSQL column named like `update` or `into` in double quotes: `select "update" from t`.
 
-MSSQL allows one read-only Transact-SQL statement; identifiers can be enclosed in square brackets (`[name]`). The check rejects DDL/DML, multiple statements, locks, `EXEC`/`EXECUTE`, `WAITFOR`, `SET`, `DBCC`, external access through `OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`, `BULK`, extended procedures `xp_*` and other dangerous constructs.
+MSSQL allows one read-only Transact-SQL statement; identifiers can be enclosed in square brackets (`[name]`). The check rejects DDL/DML, multiple statements, locks, `EXEC`/`EXECUTE`, `WAITFOR`, `SET`, `DBCC`, external access through `OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`, `BULK`, extended procedures `xp_*` and other dangerous constructs. One-part names and `schema.table` in the current database are allowed; three-part cross-database and four-part linked-server references are rejected. Table hints `UPDLOCK`, `XLOCK`, `HOLDLOCK`, `NOLOCK`/`READUNCOMMITTED` and `READPAST` are also rejected because they change locking or isolation.
 
 The check does not replace database permissions. Connect each source under a separate account with only the required read permissions. For PostgreSQL:
 

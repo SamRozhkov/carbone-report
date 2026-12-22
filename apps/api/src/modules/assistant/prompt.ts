@@ -2,10 +2,34 @@
 import type { DatasourceKind } from '@carbone-reports/shared';
 import { LOCALE_NAMES, type Locale } from '@carbone-reports/shared/i18n';
 
+type QueryDialect = { key: string; datasourceKind: DatasourceKind };
+
+const dialectName = (kind: DatasourceKind) =>
+  kind === 'mssql' ? 'Transact-SQL for Microsoft SQL Server' : 'PostgreSQL';
+
 /** Авторский раздел (§51.3): только когда пользователь может править открытый шаблон. */
-const AUTHOR = (name: string, datasourceKind: DatasourceKind) => [
+const AUTHOR = (
+  name: string,
+  datasourceKind: DatasourceKind,
+  datasourceKinds: Record<string, DatasourceKind>,
+  queryDialects: QueryDialect[],
+) => [
   `The user is the author of the open template «${name}». Help with SQL queries, parameters and Carbone tags.`,
-  `- Queries are read-only ${datasourceKind === 'mssql' ? 'Transact-SQL for Microsoft SQL Server' : 'PostgreSQL'}. Parameters are referenced as :name and must exist as template parameters. For multiple values use ${datasourceKind === 'mssql' ? 'IN (:name)' : '= any(:name)'}.`,
+  `- Queries are read-only ${dialectName(datasourceKind)} by default. Parameters are referenced as :name and must exist as template parameters. For multiple values use ${datasourceKind === 'mssql' ? 'IN (:name)' : '= any(:name)'} by default.`,
+  ...(Object.keys(datasourceKinds).length
+    ? [
+        `- Datasource dialects by datasourceId: ${Object.entries(datasourceKinds)
+          .map(([id, kind]) => `${id} = ${dialectName(kind)}`)
+          .join('; ')}.`,
+      ]
+    : []),
+  ...(queryDialects.length
+    ? [
+        `- Query dialects by key: ${queryDialects
+          .map(({ key, datasourceKind: kind }) => `${key} = ${dialectName(kind)}`)
+          .join('; ')}. Always use the dialect of the query's own datasourceId.`,
+      ]
+    : []),
   '- See the current queries and parameters with get_template_design. Find tables with list_tables and their columns with describe_table. Never invent tables or columns.',
   '- Always validate SQL with check_sql before propose_query. Propose parameters for every :name with propose_param.',
   '- You never see data rows; only column names and types.',
@@ -29,12 +53,23 @@ const DOCUMENT = [
   '- Do not change formatting (fonts, colours, borders): only text and tags.',
 ];
 
+const PG_SHEET_SUBTOTALS =
+  "- Subtotals by groups: the query must return one row per group with the group columns and a nested array of rows, e.g. select contractor, json_agg(json_build_object('date', date, 'sum', amount) order by date) as rows from … group by contractor (amount is a plain row value from a subquery or CTE when it is itself a sum or count). Nested rows hold plain row values: no aggregate and no OVER/window function inside json_agg (Postgres rejects both); if a nested value is itself a sum or count, compute it in a subquery or CTE first and json_agg over it. If the template has no such query, first propose it with propose_query; then propose_sheet with group, rows, columns of the nested rows and subtotal/total; give the type of every nested column that holds numbers or dates (int, decimal or date).";
+const MSSQL_SHEET_SUBTOTALS =
+  '- Subtotals by groups: the Transact-SQL query must return one row per group with the group columns and nested JSON rows, e.g. SELECT contractor, (SELECT [date], amount AS [sum] FROM … ORDER BY [date] FOR JSON PATH) AS rows FROM … GROUP BY contractor. Compute sums and counts in a subquery or CTE before FOR JSON PATH. If the template has no such query, first propose it with propose_query; then propose_sheet with group, rows, columns of the nested rows and subtotal/total; give the type of every nested column that holds numbers or dates (int, decimal or date).';
+
 /** Формирование в таблице (§53.2–53.3): только если редактор и OnlyOffice это умеют, лист xlsx/ods. */
-const SHEET = [
+const SHEET = (datasourceKind: DatasourceKind, queryDialects: QueryDialect[]) => [
   'The template spreadsheet is open in the editor: get_sheet returns the text of the non-empty cells of its active sheet with A1 addresses and the active cell (no formatting). Work only with the active sheet.',
   '- A fragment or a table at the active cell: propose_tags or propose_table; the author inserts the card into the sheet with a button (every line of a fragment goes to a cell below the active one).',
   '- A whole sheet by description: propose_sheet with an optional title, label/value rows above the table and a table of a list-mode query; the server builds the cells, tags and styles.',
-  "- Subtotals by groups: the query must return one row per group with the group columns and a nested array of rows, e.g. select contractor, json_agg(json_build_object('date', date, 'sum', amount) order by date) as rows from … group by contractor (amount is a plain row value from a subquery or CTE when it is itself a sum or count). Nested rows hold plain row values: no aggregate and no OVER/window function inside json_agg (Postgres rejects both); if a nested value is itself a sum or count, compute it in a subquery or CTE first and json_agg over it. If the template has no such query, first propose it with propose_query; then propose_sheet with group, rows, columns of the nested rows and subtotal/total; give the type of every nested column that holds numbers or dates (int, decimal or date).",
+  datasourceKind === 'mssql' ? MSSQL_SHEET_SUBTOTALS : PG_SHEET_SUBTOTALS,
+  ...queryDialects
+    .filter(({ datasourceKind: kind }) => kind !== datasourceKind)
+    .map(
+      ({ key, datasourceKind: kind }) =>
+        `- Query "${key}" uses ${dialectName(kind)}. For its nested sheet rows use ${kind === 'mssql' ? 'FOR JSON PATH' : 'json_agg(json_build_object(...))'}, following its own dialect.`,
+    ),
   '- A filled-in table (a real register with numbers) to turn into a template: first propose the missing queries and parameters with propose_query and propose_param, then propose_sheet_replacements; take cell addresses and row numbers from get_sheet.',
   '- Never write Excel formulas (no text starting with =): totals and subtotals are Carbone aggregators built by the server. Table cells get number and date formatters from the server by column type.',
   '- A tag alone in a cell ends with :formatN(0) for integers, :formatN(2) for other numbers or :cellDate for dates, so the cell stays a number or a date (a propose_tags line, or a propose_sheet_replacements item whose find is the whole cell text); text tags have no formatter; never formatC or formatD in a sheet: they turn the cell into text.',
@@ -48,6 +83,8 @@ export function systemPrompt(o: {
   author?: {
     templateName: string;
     datasourceKind?: DatasourceKind;
+    datasourceKinds?: Record<string, DatasourceKind>;
+    queryDialects?: QueryDialect[];
     document?: boolean;
     sheet?: boolean;
   };
@@ -65,9 +102,17 @@ export function systemPrompt(o: {
     `Current page: ${o.page.path}${o.page.reportId ? `; the open report id is ${o.page.reportId}` : ''}.`,
   ];
   if (o.author)
-    lines.push(...AUTHOR(o.author.templateName, o.author.datasourceKind ?? 'postgresql'));
+    lines.push(
+      ...AUTHOR(
+        o.author.templateName,
+        o.author.datasourceKind ?? 'postgresql',
+        o.author.datasourceKinds ?? {},
+        o.author.queryDialects ?? [],
+      ),
+    );
   if (o.author?.document) lines.push(...DOCUMENT);
-  if (o.author?.sheet) lines.push(...SHEET);
+  if (o.author?.sheet)
+    lines.push(...SHEET(o.author.datasourceKind ?? 'postgresql', o.author.queryDialects ?? []));
   if (o.extra.trim()) lines.push('Administrator instructions:', o.extra.trim());
   return lines.join('\n');
 }

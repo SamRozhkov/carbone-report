@@ -44,7 +44,7 @@ const queryWhat = (key: string) => text('sql.query', { key });
 
 /** Статическая проверка «только чтение» (§47.1) — до соединения с источником. */
 function assertReadOnly(what: Msg, sql: string): void {
-  const r = checkReadOnlySql(sql);
+  const r = checkReadOnlySql(sql, 'generic');
   if (!r.ok)
     throw new AppError('SQL_ERROR', 400, {
       key: 'sql.notReadOnly',

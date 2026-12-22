@@ -748,7 +748,7 @@ docker compose --profile demo rm -sf demo-db && docker volume rm carbone-reports
 
 Колонку PostgreSQL с именем вроде `update` или `into` возьмите в двойные кавычки: `select "update" from t`.
 
-Для MSSQL разрешён один читающий Transact-SQL оператор; идентификаторы можно брать в квадратные скобки (`[name]`). Проверка отклоняет DDL/DML, несколько операторов, блокировки, `EXEC`/`EXECUTE`, `WAITFOR`, `SET`, `DBCC`, внешний доступ через `OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`, `BULK`, расширенные процедуры `xp_*` и другие опасные конструкции.
+Для MSSQL разрешён один читающий Transact-SQL оператор; идентификаторы можно брать в квадратные скобки (`[name]`). Проверка отклоняет DDL/DML, несколько операторов, блокировки, `EXEC`/`EXECUTE`, `WAITFOR`, `SET`, `DBCC`, внешний доступ через `OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`, `BULK`, расширенные процедуры `xp_*` и другие опасные конструкции. Разрешены однокомпонентные имена и `schema.table` текущей базы; трёхкомпонентные ссылки на другую базу и четырёхкомпонентные ссылки через linked server запрещены. Table hints `UPDLOCK`, `XLOCK`, `HOLDLOCK`, `NOLOCK`/`READUNCOMMITTED` и `READPAST` также запрещены, поскольку меняют блокировки или изоляцию.
 
 Проверка не заменяет права в БД. Подключайте каждый источник под отдельной учётной записью только с необходимыми правами чтения. Для PostgreSQL:
 

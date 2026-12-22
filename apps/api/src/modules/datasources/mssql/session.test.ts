@@ -108,6 +108,28 @@ describe('MSSQL streaming session', () => {
     expect(result).toEqual({ columns: [], rows: [], truncated: false });
   });
 
+  it('возвращает локализуемую validation error при 2101 input без обращения к SQL Server', async () => {
+    const tx = new FakeTransaction();
+    await expect(
+      withSession(tx, (session) =>
+        session.execute({
+          what,
+          sql: 'SELECT * FROM t WHERE id IN (:ids)',
+          params: { ids: Array.from({ length: 2101 }, (_, index) => index) },
+          limit: 1,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'SQL_ERROR',
+      status: 400,
+      msg: {
+        key: 'sql.error',
+        params: { message: { key: 'sql.tooManyInputs' } },
+      },
+    });
+    expect(tx.requests).toHaveLength(0);
+  });
+
   it('стримит recordset/row и нормализует значения по Tedious column type', async () => {
     const streamingTx = new FakeTransaction();
     const originalRequest = streamingTx.request.bind(streamingTx);
@@ -243,6 +265,25 @@ describe('MSSQL streaming session', () => {
         'super-secret-password',
       ]),
     ).rejects.toMatchObject({ code: 'DATASOURCE_UNAVAILABLE' });
+    expect(connection.hasError).toBe(true);
+    expect(pool.release).toHaveBeenCalledWith(connection);
+  });
+
+  it('сохраняет исходный AppError операции и уничтожает соединение, если rollback тоже падает', async () => {
+    const tx = new FakeTransaction();
+    const connection = { hasError: false };
+    tx.connection = connection;
+    tx.rollback = vi.fn(async () => {
+      throw new Error('rollback failed');
+    });
+    const sentinel = new AppError('SQL_ERROR', 400, { key: 'sql.txForbidden' });
+    const pool = new FakePool(tx);
+
+    await expect(
+      withMssqlReadOnly(pool as never, 'Reports', 5000, async () => {
+        throw sentinel;
+      }),
+    ).rejects.toBe(sentinel);
     expect(connection.hasError).toBe(true);
     expect(pool.release).toHaveBeenCalledWith(connection);
   });

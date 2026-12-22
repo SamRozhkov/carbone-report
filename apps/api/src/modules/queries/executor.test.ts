@@ -273,6 +273,52 @@ describe('глобальная группировка по подключени�
   });
 });
 
+describe('source-neutral preflight перед конкретным адаптером', () => {
+  const DS = '11111111-1111-1111-1111-111111111111';
+  const limits = { timeoutMs: 1000, maxRows: 5 };
+  const sql = 'SELECT [INSERT] AS value FROM (SELECT 7 AS [INSERT]) AS [table]';
+
+  it('runQueries пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
+    const source = fakeSource(() => [{ value: 7 }]);
+    await expect(
+      runQueries(
+        source.sources,
+        [{ key: 'rows', mode: 'single', sql, datasourceId: DS }],
+        {},
+        limits,
+      ),
+    ).resolves.toEqual([{ key: 'rows', mode: 'single', columns: ['value'], rows: [{ value: 7 }] }]);
+    expect(source.session.execute).toHaveBeenCalledWith(expect.objectContaining({ sql }));
+  });
+
+  it('previewQuery пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
+    const source = fakeSource(() => [{ value: 7 }]);
+    await expect(
+      previewQuery(source.adapter, 'src', sql, {}, { ...limits, previewRows: 3 }),
+    ).resolves.toEqual({ columns: ['value'], rows: [{ value: 7 }], truncated: false });
+    expect(source.session.execute).toHaveBeenCalledWith(expect.objectContaining({ sql }));
+  });
+
+  it('loadParamOptions пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
+    const source = fakeSource(() => [{ value: 7 }]);
+    const def: TemplateParam = {
+      name: 'p',
+      label: 'Параметр',
+      type: 'query',
+      required: false,
+      defaultValue: null,
+      options: null,
+      sql,
+      multiple: false,
+      datasourceId: DS,
+    };
+    await expect(
+      loadParamOptions(source.sources, [{ def, params: {}, datasourceId: DS }], limits),
+    ).resolves.toEqual([[{ value: 7, label: '7' }]]);
+    expect(source.session.execute).toHaveBeenCalledWith(expect.objectContaining({ sql }));
+  });
+});
+
 describe('только чтение: отказ до соединения (§47.2)', () => {
   const limits = { timeoutMs: 1000, maxRows: 5 };
   const fakeSources = () => {
@@ -320,12 +366,12 @@ describe('только чтение: отказ до соединения (§47.
     const e = await previewQuery(
       adapter,
       'src',
-      'select pg_sleep(1)',
+      'select 1; select 2',
       {},
       { ...limits, previewRows: 3 },
     ).catch((x: unknown) => x);
     expect((e as AppError).message).toBe(
-      'запрос "preview": разрешены только запросы на чтение (SELECT); найдено: pg_sleep',
+      'запрос "preview": разрешены только запросы на чтение (SELECT); найдено: ;',
     );
     expect(withReadOnly).not.toHaveBeenCalled();
   });
@@ -339,7 +385,7 @@ describe('только чтение: отказ до соединения (§47.
       required: false,
       defaultValue: null,
       options: null,
-      sql: "select nextval('s') as value",
+      sql: 'WITH d AS (DELETE FROM t) SELECT 1',
       multiple: false,
       datasourceId: '00000000-0000-0000-0000-000000000000',
     };
@@ -349,7 +395,7 @@ describe('только чтение: отказ до соединения (§47.
       limits,
     ).catch((x: unknown) => x);
     expect((e as AppError).message).toBe(
-      'параметр "Счёт": разрешены только запросы на чтение (SELECT); найдено: nextval',
+      'параметр "Счёт": разрешены только запросы на чтение (SELECT); найдено: DELETE',
     );
     expect(withReadOnly).not.toHaveBeenCalled();
   });

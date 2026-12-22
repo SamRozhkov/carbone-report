@@ -71,6 +71,11 @@ function connectionLost(sourceName: string, error: unknown, secrets: readonly st
 
 function mapMssqlError(what: Msg, error: unknown, secrets: readonly string[]): unknown {
   if (error instanceof AppError) return error;
+  if (error instanceof SqlParamError)
+    return new AppError('SQL_ERROR', 400, {
+      key: 'sql.error',
+      params: { what, message: text(error.key) },
+    });
   if (errorCode(error) === 'ETIMEOUT') return new AppError('TIMEOUT', 504, { key: 'timeout' });
   if (['ESOCKET', 'ECONNCLOSED', 'ENOTOPEN', 'ENOCONN'].includes(errorCode(error) ?? ''))
     return error;
@@ -106,14 +111,7 @@ function createMssqlSession(
       try {
         compiled = compileMssqlParams(statement, params);
       } catch (error) {
-        const message = errorMessage(error, secrets);
-        throw new AppError(
-          'SQL_ERROR',
-          400,
-          { key: 'sql.error', params: { what, message } },
-          undefined,
-          message,
-        );
+        throw mapMssqlError(what, error, secrets);
       }
       const request = tx.request({
         requestTimeout: Math.floor(deadline ? deadline.cap(timeoutMs) : timeoutMs),
@@ -125,8 +123,14 @@ function createMssqlSession(
     },
     check: ({ sql: statement, locale }) => checkQuery(tx, timeoutMs, secrets, statement, locale),
     probe: ({ sql: statement, locale }) => probeQuery(tx, timeoutMs, secrets, statement, locale),
-    listTables: (search) => listTables(tx, search),
-    describeTable: (ref) => describeTable(tx, ref),
+    listTables: (search) =>
+      listTables(tx, timeoutMs, search).catch((error) => {
+        throw mapMssqlError(text('sql.check'), error, secrets);
+      }),
+    describeTable: (ref) =>
+      describeTable(tx, timeoutMs, ref).catch((error) => {
+        throw mapMssqlError(text('sql.check'), error, secrets);
+      }),
   };
 }
 

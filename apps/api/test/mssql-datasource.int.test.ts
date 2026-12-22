@@ -5,6 +5,7 @@ import type { CarboneRenderer } from '../src/deps';
 import { fakeLlm } from './fake-llm';
 import {
   createMssqlDatabase,
+  createSourceDatabase,
   createTemplate,
   createTestApp,
   loginAs,
@@ -250,6 +251,61 @@ describe('реальный SQL Server 2022 через API', () => {
     expect(count.json().rows).toEqual([{ n: 3 }]);
   });
 
+  it('bracketed T-SQL проходит report, preview и parameter options', async () => {
+    const id = await createTemplate(t, admin, datasourceId, {
+      public: true,
+      queries: [
+        {
+          key: 'bracketed',
+          mode: 'single',
+          sql: 'SELECT [INSERT] AS value FROM (SELECT 7 AS [INSERT]) AS [table]',
+          datasourceId,
+        },
+      ],
+      params: [
+        {
+          name: 'bracketed_option',
+          label: 'Bracketed option',
+          type: 'query',
+          required: false,
+          defaultValue: null,
+          options: null,
+          sql: 'SELECT [INSERT] AS value FROM (SELECT 8 AS [INSERT]) AS [table]',
+          datasourceId,
+          multiple: false,
+        },
+      ],
+    });
+
+    const previewed = await preview(id, {});
+    expect(previewed.statusCode, previewed.body).toBe(200);
+    expect(previewed.json().bracketed).toEqual({ value: 7 });
+
+    const rendered = await t.app.inject({
+      method: 'POST',
+      url: `/api/reports/${id}/render`,
+      headers: { cookie: user },
+      payload: { params: {}, format: 'pdf' },
+    });
+    expect(rendered.statusCode, rendered.body).toBe(201);
+    const file = await t.app.inject({
+      method: 'GET',
+      url: `/api/runs/${rendered.json().runId}/file?format=pdf`,
+      headers: { cookie: user },
+    });
+    expect(file.statusCode, file.body).toBe(200);
+    expect(JSON.parse(file.body).bracketed).toEqual({ value: 7 });
+
+    const options = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${id}/params/bracketed_option/options`,
+      headers: { cookie: user },
+      payload: { params: {} },
+    });
+    expect(options.statusCode, options.body).toBe(200);
+    expect(options.json()).toEqual({ options: [{ value: 8, label: '8' }] });
+  });
+
   it('SQL-список параметра и chart preview используют MSSQL', async () => {
     const options = await t.app.inject({
       method: 'POST',
@@ -287,6 +343,31 @@ describe('реальный SQL Server 2022 через API', () => {
       xAxis: { data: ['Альфа', 'Бета', 'Гамма'] },
       series: [{ type: 'bar', name: 'Сумма', data: [10.25, null, 30.5] }],
     });
+  });
+
+  it('empty arrays не дают совпадений для representative SQL Server column types', async () => {
+    const response = await runQuery(
+      `SELECT id FROM (
+         VALUES (
+           1,
+           CAST(1 AS INT),
+           CAST(N'x' AS NVARCHAR(10)),
+           CAST(1.25 AS DECIMAL(9,2)),
+           CAST('2026-01-02' AS DATE),
+           CAST('2026-01-02 03:04:05 +05:30' AS DATETIMEOFFSET),
+           CAST('00112233-4455-6677-8899-aabbccddeeff' AS UNIQUEIDENTIFIER)
+         )
+       ) AS typed(id, intValue, stringValue, decimalValue, dateValue, offsetValue, guidValue)
+       WHERE intValue IN (:ints)
+          OR stringValue IN (:strings)
+          OR decimalValue IN (:decimals)
+          OR dateValue IN (:dates)
+          OR offsetValue IN (:offsets)
+          OR guidValue IN (:guids)`,
+      { ints: [], strings: [], decimals: [], dates: [], offsets: [], guids: [] },
+    );
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual({ columns: ['id'], rows: [], truncated: false });
   });
 
   it('DECIMAL, DATE, DATETIME2 и DATETIMEOFFSET сохраняют точные значения', async () => {
@@ -352,6 +433,10 @@ describe('реальный SQL Server 2022 через API', () => {
       "INSERT INTO dbo.items (id, name) VALUES (99, N'запрещено')",
       'CREATE TABLE dbo.forbidden (id INT)',
       'SELECT 1; SELECT 2',
+      'SELECT * FROM tempdb.sys.tables',
+      'SELECT * FROM [linked_server].[database].[dbo].[items]',
+      'SELECT * FROM dbo.items WITH (NOLOCK, READPAST)',
+      'SELECT * FROM dbo.items WITH (UPDLOCK)',
     ]) {
       const response = await runQuery(statement);
       expect(response.statusCode, response.body).toBe(400);
@@ -469,6 +554,23 @@ describe('реальный SQL Server 2022 через API', () => {
     expect(probed.body).not.toContain('10.25');
   });
 
+  it('blocked catalog request соблюдает QUERY_TIMEOUT_MS и возвращает TIMEOUT', async () => {
+    const blocker = new sql.Transaction(sourcePool);
+    await blocker.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
+    try {
+      await blocker.request().query('ALTER TABLE dbo.items ADD timeout_probe INT NULL');
+      const response = await t.app.inject({
+        method: 'GET',
+        url: `/api/templates/${templateId}/schema/tables?datasourceId=${datasourceId}`,
+        headers: { cookie: admin },
+      });
+      expect(response.statusCode, response.body).toBe(504);
+      expect(response.json().error.code).toBe('TIMEOUT');
+    } finally {
+      await blocker.rollback();
+    }
+  });
+
   it('AI author tools и prompt используют MSSQL dialect без строк данных', async () => {
     const sent: string[] = [];
     let step = 0;
@@ -530,6 +632,145 @@ describe('реальный SQL Server 2022 через API', () => {
       expect(all).not.toContain('Альфа');
       expect(all).not.toContain('Гамма');
     } finally {
+      await llm.close();
+    }
+  });
+
+  it('AI prompt различает неdefault MSSQL query в PostgreSQL-default template', async () => {
+    const pg = await createSourceDatabase('SELECT 1');
+    const pgDatasource = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: { kind: 'postgresql', name: 'pg-default', ...pg, sslMode: 'disable' },
+    });
+    expect(pgDatasource.statusCode, pgDatasource.body).toBe(201);
+    const pgDatasourceId = pgDatasource.json().id as string;
+    const id = await createTemplate(t, admin, pgDatasourceId, {
+      queries: [
+        {
+          key: 'ms_rows',
+          mode: 'list',
+          sql: 'SELECT id FROM dbo.items',
+          datasourceId,
+        },
+      ],
+    });
+    const sent: string[] = [];
+    const llm = await fakeLlm((body) => {
+      sent.push(JSON.stringify(body.messages));
+      return { message: { content: 'Готово' } };
+    });
+    try {
+      const enabled = await t.app.inject({
+        method: 'PUT',
+        url: '/api/admin/assistant',
+        headers: { cookie: admin },
+        payload: {
+          enabled: true,
+          baseUrl: llm.url,
+          model: 'm',
+          apiKey: 'k',
+          extraInstructions: '',
+        },
+      });
+      expect(enabled.statusCode, enabled.body).toBe(204);
+      const response = await t.app.inject({
+        method: 'POST',
+        url: '/api/assistant/chat',
+        headers: { cookie: admin },
+        payload: {
+          messages: [{ role: 'user', content: 'Проверь dialect' }],
+          page: {
+            path: `/admin/templates/${id}`,
+            templateId: id,
+            editor: {
+              datasourceId: pgDatasourceId,
+              queries: [
+                {
+                  key: 'ms_rows',
+                  mode: 'list',
+                  sql: 'SELECT id FROM dbo.items',
+                  datasourceId,
+                },
+              ],
+              params: [],
+            },
+          },
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const prompt = sent.join('\n');
+      expect(prompt).toContain('ms_rows = Transact-SQL');
+      expect(prompt).toContain(`${pgDatasourceId} = PostgreSQL`);
+      expect(prompt).toContain(`${datasourceId} = Transact-SQL`);
+    } finally {
+      await llm.close();
+    }
+  });
+
+  it('MSSQL sheet prompt рекомендует FOR JSON PATH без PostgreSQL JSON functions', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates',
+      headers: { cookie: admin },
+      payload: { name: 'MSSQL sheet', datasourceId, blank: 'xlsx' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    const sent: string[] = [];
+    const llm = await fakeLlm((body) => {
+      sent.push(JSON.stringify(body));
+      return { message: { content: 'Готово' } };
+    });
+    const originalAutomation = t.deps.documentAutomation;
+    t.deps.documentAutomation = async () => true;
+    try {
+      const enabled = await t.app.inject({
+        method: 'PUT',
+        url: '/api/admin/assistant',
+        headers: { cookie: admin },
+        payload: {
+          enabled: true,
+          baseUrl: llm.url,
+          model: 'm',
+          apiKey: 'k',
+          extraInstructions: '',
+        },
+      });
+      expect(enabled.statusCode, enabled.body).toBe(204);
+      const response = await t.app.inject({
+        method: 'POST',
+        url: '/api/assistant/chat',
+        headers: { cookie: admin },
+        payload: {
+          messages: [{ role: 'user', content: 'Сделай реестр' }],
+          page: {
+            path: `/admin/templates/${id}`,
+            templateId: id,
+            editor: {
+              datasourceId,
+              queries: [],
+              params: [],
+              documentAutomation: true,
+              sheet: {
+                name: 'Лист1',
+                cells: [{ ref: 'A1', text: 'Реестр' }],
+                usedRange: 'A1',
+                active: 'A1',
+                truncated: false,
+              },
+            },
+          },
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const prompt = sent.join('\n');
+      expect(prompt).toContain('FOR JSON PATH');
+      expect(prompt).not.toContain('json_agg');
+      expect(prompt).not.toContain('json_build_object');
+    } finally {
+      t.deps.documentAutomation = originalAutomation;
       await llm.close();
     }
   });

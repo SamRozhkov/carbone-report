@@ -92,6 +92,14 @@ const MSSQL_FORBIDDEN_WORDS = new Set([
   'LOCK',
 ]);
 const MSSQL_FORBIDDEN_FUNCTIONS = new Set(['openrowset', 'opendatasource', 'openquery']);
+const MSSQL_FORBIDDEN_TABLE_HINTS = new Set([
+  'UPDLOCK',
+  'XLOCK',
+  'HOLDLOCK',
+  'NOLOCK',
+  'READUNCOMMITTED',
+  'READPAST',
+]);
 const LOCK_CLAUSES = [['UPDATE'], ['NO', 'KEY', 'UPDATE'], ['SHARE'], ['KEY', 'SHARE']];
 
 /** ident_start PostgreSQL: буква, `_` или не-ASCII символ. */
@@ -239,6 +247,30 @@ export function checkReadOnlySql(
 
   for (let k = 0; k < body.length; k++) {
     const x = body[k]!;
+    if (dialect === 'mssql' && (x.t === 'word' || x.t === 'name')) {
+      let last = k;
+      let dots = 0;
+      while (body[last + 1]?.t === 'punct' && body[last + 1]!.v === '.') {
+        dots++;
+        last++;
+        if (body[last + 1]?.t === 'word' || body[last + 1]?.t === 'name') last++;
+      }
+      if (dots >= 2) return fail('cross-database object reference');
+      if (isWord(x, 'WITH') && body[k + 1]?.t === 'punct' && body[k + 1]!.v === '(') {
+        let depth = 1;
+        for (let hint = k + 2; hint < body.length && depth > 0; hint++) {
+          const token = body[hint]!;
+          if (token.t === 'punct' && token.v === '(') depth++;
+          else if (token.t === 'punct' && token.v === ')') depth--;
+          else if (
+            depth === 1 &&
+            (token.t === 'word' || token.t === 'name') &&
+            MSSQL_FORBIDDEN_TABLE_HINTS.has(token.v.toUpperCase())
+          )
+            return fail(token.v.toUpperCase());
+        }
+      }
+    }
     if (x.t === 'word') {
       const w = x.v.toUpperCase();
       if (w === 'FOR') {

@@ -602,14 +602,20 @@ describe('перенос шаблонов между средами', () => {
       z.file('manifest.json', JSON.stringify(m));
       const bad = await z.generateAsync({ type: 'nodebuffer' });
       const beforeIds = await dbTemplateIds(b);
-      for (const r of [
-        await preview(b, adminB, bad),
-        await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { Учёт: dsB } }]),
-      ]) {
-        expect(r.statusCode).toBe(400);
-        expect(r.json().error.code).toBe('IMPORT_INVALID');
-        expect(JSON.stringify(r.json())).toContain(found);
+      const previewed = await preview(b, adminB, bad);
+      if (_w === 'параметр') {
+        expect(previewed.statusCode, previewed.body).toBe(200);
+      } else {
+        expect(previewed.statusCode).toBe(400);
+        expect(previewed.json().error.code).toBe('IMPORT_INVALID');
+        expect(JSON.stringify(previewed.json())).toContain(found);
       }
+      const applied = await apply(b, adminB, bad, [
+        { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+      ]);
+      expect(applied.statusCode).toBe(400);
+      expect(applied.json().error.code).toBe('IMPORT_INVALID');
+      expect(JSON.stringify(applied.json())).toContain(found);
       expect(await dbTemplateIds(b)).toEqual(beforeIds);
     },
   );
@@ -1197,6 +1203,51 @@ describe('перенос шаблонов между средами', () => {
 });
 
 describe('перенос PostgreSQL + MSSQL', () => {
+  it('preview не блокирует provisional name match, а apply валидирует явный remap', async () => {
+    const sourceId = await createTemplate(a, adminA, dsMssqlA, {
+      queries: [
+        {
+          key: 'q_ms',
+          mode: 'single',
+          sql: 'SELECT [INSERT] AS value FROM (SELECT 7 AS [INSERT]) AS [table]',
+          datasourceId: dsMssqlA,
+        },
+      ],
+    });
+    const exported = await exportZip(a, adminA, [sourceId]);
+    const archive = await JSZip.loadAsync(exported);
+    const manifest = JSON.parse(await archive.file('manifest.json')!.async('string'));
+    manifest.templates[0].datasource.name = 'Учёт';
+    archive.file('manifest.json', JSON.stringify(manifest));
+    const zip = await archive.generateAsync({ type: 'nodebuffer' });
+
+    const previewed = await preview(b, adminB, zip);
+    expect(previewed.statusCode, previewed.body).toBe(200);
+    expect((previewed.json() as ImportPreview).templates[0]).toMatchObject({
+      errors: [],
+      datasources: [{ name: 'Учёт', match: dsB }],
+    });
+    const unsafeApply = await apply(b, adminB, zip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
+    expect(unsafeApply.statusCode, unsafeApply.body).toBe(400);
+    expect(unsafeApply.json().error.code).toBe('IMPORT_INVALID');
+
+    const imported = await apply(b, adminB, zip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsMssqlB } },
+    ]);
+    expect(imported.statusCode, imported.body).toBe(200);
+    const id = (imported.json() as ImportResult).templates[0]!.id!;
+    const executed = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: {}, mode: 'data' },
+    });
+    expect(executed.statusCode, executed.body).toBe(200);
+    expect(executed.json().q_ms).toEqual({ value: 7 });
+  });
+
   it('v2 сохраняет смешанные источники; v1 назначает MSSQL всем запросам шаблона', async () => {
     const sourceId = await createTemplate(a, adminA, dsA, {
       queries: [

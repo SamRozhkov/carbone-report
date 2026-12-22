@@ -166,8 +166,23 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
       );
       const { templateId, editor, path, reportId } = req.body.page;
       const author = await authorMode(deps, currentUser(req), templateId, editor);
+      const authorDatasourceKinds = new Map(
+        author
+          ? await Promise.all(
+              [
+                ...new Set([
+                  author.draft.datasourceId,
+                  ...author.draft.queries.map((query) => query.datasourceId),
+                  ...author.draft.params.flatMap((param) =>
+                    param.datasourceId ? [param.datasourceId] : [],
+                  ),
+                ]),
+              ].map(async (id) => [id, (await deps.sources.get(id)).adapter.kind] as const),
+            )
+          : [],
+      );
       const authorDatasourceKind = author
-        ? (await deps.sources.get(author.draft.datasourceId)).adapter.kind
+        ? authorDatasourceKinds.get(author.draft.datasourceId)
         : undefined;
       const toolCtx = {
         inject,
@@ -214,6 +229,9 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
                     ...authorCtx,
                     snapshot: authorCtx.draft.sheet,
                     checkPaths: createPathChecker(authorCtx),
+                    datasourceKind: [...authorDatasourceKinds.values()].includes('mssql')
+                      ? 'mssql'
+                      : 'postgresql',
                   }),
                 ]
               : []),
@@ -234,6 +252,11 @@ export function registerAssistantRoutes(app: App, deps: AppDeps, guards: Guards)
               ? {
                   templateName: author.templateName,
                   datasourceKind: authorDatasourceKind!,
+                  datasourceKinds: Object.fromEntries(authorDatasourceKinds),
+                  queryDialects: author.draft.queries.map((query) => ({
+                    key: query.key,
+                    datasourceKind: authorDatasourceKinds.get(query.datasourceId)!,
+                  })),
                   document: inDocument,
                   sheet: inSheet,
                 }

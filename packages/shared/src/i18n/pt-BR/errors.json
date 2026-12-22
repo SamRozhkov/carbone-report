@@ -192,6 +192,7 @@
     "param": "parâmetro “{{label}}”",
     "readOnly": "{{what}}: gravação não permitida — as consultas são somente leitura",
     "notReadOnly": "{{what}}: apenas consultas de leitura (SELECT) são permitidas; encontrado: {{found}}",
+    "tooManyInputs": "{{what}}: o SQL Server permite no máximo 2100 parâmetros por instrução",
     "error": "{{what}}: {{message}}",
     "errorHint": "{{what}}: {{message}} ({{hint}})",
     "txForbidden": "{{what}}: controle de transações não é permitido",

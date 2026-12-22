@@ -1,4 +1,5 @@
 import { isSqlIdentChar, scanSql } from '@carbone-reports/shared';
+import { SqlParamError } from '../../queries/sql-params';
 
 export type MssqlInputValue = string | number | boolean | Date | null;
 
@@ -8,6 +9,12 @@ export interface CompiledMssqlSql {
 }
 
 const IDENT_START = /[A-Za-z_]/;
+const MAX_MSSQL_INPUTS = 2100;
+
+function addInput(inputs: CompiledMssqlSql['inputs'], input: CompiledMssqlSql['inputs'][number]) {
+  if (inputs.length >= MAX_MSSQL_INPUTS) throw new SqlParamError('sql.tooManyInputs');
+  inputs.push(input);
+}
 
 function inputValue(name: string, value: unknown): MssqlInputValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
@@ -62,13 +69,13 @@ export function compileMssqlParams(sql: string, values: Record<string, unknown>)
             const names: string[] = [];
             for (const [index, item] of value.entries()) {
               const inputName = `${base}_${index + 1}`;
-              inputs.push({ name: inputName, value: inputValue(name, item) });
+              addInput(inputs, { name: inputName, value: inputValue(name, item) });
               names.push(`@${inputName}`);
             }
             replacement = names.join(', ');
           }
         } else {
-          inputs.push({ name: base, value: inputValue(name, value) });
+          addInput(inputs, { name: base, value: inputValue(name, value) });
           replacement = `@${base}`;
         }
         compiled.set(name, replacement);

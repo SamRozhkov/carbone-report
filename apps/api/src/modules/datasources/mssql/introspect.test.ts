@@ -30,12 +30,14 @@ class FakeRequest extends EventEmitter {
 
 class FakeTransaction {
   requests: FakeRequest[] = [];
+  requestTimeouts: Array<number | undefined> = [];
   begin = vi.fn(async () => this);
   rollback = vi.fn(async () => {});
 
   constructor(private readonly respond: Respond) {}
 
-  request(): FakeRequest {
+  request(config?: { requestTimeout?: number }): FakeRequest {
+    this.requestTimeouts.push(config?.requestTimeout);
     const request = new FakeRequest(this.respond);
     this.requests.push(request);
     return request;
@@ -193,6 +195,28 @@ describe('MSSQL introspection', () => {
     const listTx = new FakeTransaction(catalogRespond({ commentsFail: true }));
     const list = await run(listTx, (session) => session.listTables());
     expect(list.tables.every((item) => item.comment === null)).toBe(true);
+  });
+
+  it('applies QUERY_TIMEOUT_MS to every listTables and describeTable catalog request', async () => {
+    const listTx = new FakeTransaction(catalogRespond());
+    await run(listTx, (session) => session.listTables());
+    expect(listTx.requestTimeouts).toHaveLength(2);
+    expect(listTx.requestTimeouts).toEqual([5000, 5000]);
+
+    const describeTx = new FakeTransaction(catalogRespond());
+    await run(describeTx, (session) => session.describeTable('sales.orders'));
+    expect(describeTx.requestTimeouts).toHaveLength(5);
+    expect(describeTx.requestTimeouts).toEqual([5000, 5000, 5000, 5000, 5000]);
+  });
+
+  it('maps a catalog request timeout to TIMEOUT consistently with execute', async () => {
+    const tx = new FakeTransaction(() => {
+      throw Object.assign(new Error('catalog timeout'), { code: 'ETIMEOUT' });
+    });
+    await expect(run(tx, (session) => session.listTables())).rejects.toMatchObject({
+      code: 'TIMEOUT',
+      status: 504,
+    });
   });
 
   it('does not hide connection failures while reading optional metadata', async () => {

@@ -14,6 +14,10 @@ const SELECTABLE_TABLE = `HAS_PERMS_BY_NAME(
 
 type CatalogTx = Pick<MssqlTransactionLike, 'request'>;
 
+function withRequestTimeout(tx: CatalogTx, timeoutMs: number): CatalogTx {
+  return { request: () => tx.request({ requestTimeout: Math.floor(timeoutMs) }) };
+}
+
 async function queryRows<T>(
   tx: CatalogTx,
   command: string,
@@ -53,7 +57,12 @@ interface CommentRow {
   comment: string | null;
 }
 
-export async function listTables(tx: CatalogTx, search?: string): Promise<SchemaTableList> {
+export async function listTables(
+  tx: CatalogTx,
+  timeoutMs: number,
+  search?: string,
+): Promise<SchemaTableList> {
+  tx = withRequestTimeout(tx, timeoutMs);
   const tables = await queryRows<TableRow>(
     tx,
     `SELECT t.object_id AS id, s.name AS [schema], t.name AS name
@@ -113,8 +122,10 @@ interface ForeignKeyRow {
 
 export async function describeTable(
   tx: CatalogTx,
+  timeoutMs: number,
   ref: string,
 ): Promise<SchemaTableDetails | null> {
+  tx = withRequestTimeout(tx, timeoutMs);
   const dot = ref.indexOf('.');
   const schema = dot > 0 ? ref.slice(0, dot) : null;
   const name = dot > 0 ? ref.slice(dot + 1) : ref;

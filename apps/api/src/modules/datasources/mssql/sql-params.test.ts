@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SqlParamError } from '../../queries/sql-params';
 import { compileMssqlParams } from './sql-params';
 
 describe('compileMssqlParams', () => {
@@ -55,6 +56,27 @@ describe('compileMssqlParams', () => {
       ],
     });
     expect(result.text).not.toMatch(/10|20|30/);
+  });
+
+  it.each([2099, 2100])('разрешает SQL Server input budget на границе %s', (count) => {
+    const result = compileMssqlParams('SELECT * FROM t WHERE id IN (:ids)', {
+      ids: Array.from({ length: count }, (_, index) => index),
+    });
+    expect(result.inputs).toHaveLength(count);
+  });
+
+  it('отклоняет 2101 input с отдельной SqlParamError', () => {
+    const compile = () =>
+      compileMssqlParams('SELECT * FROM t WHERE id IN (:ids)', {
+        ids: Array.from({ length: 2101 }, (_, index) => index),
+      });
+    expect(compile).toThrow(SqlParamError);
+    try {
+      compile();
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toMatchObject({ key: 'sql.tooManyInputs' });
+    }
   });
 
   it('empty array компилируется в заведомо пустой IN без input bindings', () => {

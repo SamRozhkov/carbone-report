@@ -224,6 +224,39 @@ describe('systemPrompt', () => {
     expect(s).toContain(`read-only ${dialect}`);
   });
 
+  it('смешанные источники получают dialect по datasourceId и query key', () => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: {
+        templateName: 'Смешанный',
+        datasourceKind: 'postgresql',
+        datasourceKinds: { pg: 'postgresql', ms: 'mssql' },
+        queryDialects: [
+          { key: 'pg_rows', datasourceKind: 'postgresql' },
+          { key: 'ms_rows', datasourceKind: 'mssql' },
+        ],
+      },
+    });
+    expect(s).toContain('Datasource dialects by datasourceId: pg = PostgreSQL; ms = Transact-SQL');
+    expect(s).toContain('Query dialects by key: pg_rows = PostgreSQL; ms_rows = Transact-SQL');
+  });
+
+  it('MSSQL sheet использует FOR JSON PATH без PostgreSQL json_agg/json_build_object', () => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: { templateName: 'Реестр', datasourceKind: 'mssql', sheet: true },
+    });
+    expect(s).toContain('FOR JSON PATH');
+    expect(s).not.toContain('json_agg');
+    expect(s).not.toContain('json_build_object');
+  });
+
   it('формирование в документе — только при author.document (§52.3)', () => {
     const page = { path: '/admin/templates/t1' };
     const base = { locale: 'ru' as const, today: 'x', extra: 'admin note', page };

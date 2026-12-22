@@ -32,7 +32,7 @@
     "jose": "^6.2.13",
     "jszip": "^3.10.2",
     "ldapts": "^9.2.0",
-    "mssql": "^12.8.9",
+    "mssql": "12.8.9",
     "node-forge": "1.4.2",
     "openid-client": "^6.8.8",
     "pdf-lib": "1.17.1",

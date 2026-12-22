@@ -96,7 +96,7 @@ importers:
         specifier: ^9.2.0
         version: 9.2.0
       mssql:
-        specifier: ^12.8.9
+        specifier: 12.8.9
         version: 12.8.9
       node-forge:
         specifier: 1.4.2

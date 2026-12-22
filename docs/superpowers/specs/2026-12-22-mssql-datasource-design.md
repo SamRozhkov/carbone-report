@@ -180,8 +180,12 @@ rollback в `finally`. Это сохраняет повторяемость чт
 - MSSQL denylist явно включает внешний доступ `OPENROWSET`, `OPENDATASOURCE`, `OPENQUERY`, BULK/
   загрузку файлов, расширенные процедуры `xp_*` (включая `xp_cmdshell`), динамический SQL через
   `EXEC`/`EXECUTE`/`sp_executesql`, `WAITFOR`, `USE`, `SET`, `DBCC`, `BACKUP`, `RESTORE`, `SHUTDOWN`,
-  `RECONFIGURE` и управление транзакцией/сессией. `OPENJSON` и обычные read-only встроенные функции
-  разрешены. Положительные и обходные cases с комментариями, Unicode и bracket identifiers входят в
+  `RECONFIGURE` и управление транзакцией/сессией. Отклоняются трёхкомпонентные ссылки на другую базу
+  и четырёхкомпонентные ссылки через linked server, включая bracket/quoted forms; разрешены только
+  однокомпонентные имена и `schema.table` текущей базы. Table hints `UPDLOCK`, `XLOCK`, `HOLDLOCK`,
+  `NOLOCK`/`READUNCOMMITTED` и `READPAST` запрещены, поскольку меняют блокировки или изоляцию.
+  `OPENJSON` и обычные read-only встроенные функции разрешены. Положительные и обходные cases с
+  комментариями, Unicode и bracket identifiers входят в
   тесты; список не заменяет минимальные права MSSQL login.
 - Наличие транзакции без READ ONLY не считается доказательством безопасности: guard выполняется до
   обращения к серверу, а права учётной записи являются обязательной эксплуатационной защитой.

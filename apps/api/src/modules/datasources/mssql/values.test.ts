@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import sql from 'mssql';
 import { TYPES } from 'tedious';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { normalizeMssqlValue, preserveTediousValues } from './values';
 
 const parser = createRequire(import.meta.url)(
@@ -122,5 +122,14 @@ describe('normalizeMssqlValue', () => {
     expect(normalizeMssqlValue(new Date('1970-01-01T03:04:05.006Z'), sql.TYPES.Time)).toBe(
       '03:04:05.006',
     );
+  });
+
+  it('duplicate values module не оборачивает общий Tedious parser повторно', async () => {
+    const installed = parser.readValue;
+    vi.resetModules();
+    const duplicate = await import('./values');
+    duplicate.preserveTediousValues();
+    expect(parser.readValue).toBe(installed);
+    expect(readRaw(decimal(9_007_199_254_740_993n), { name: 'DecimalN' })).toBe('9007199254740993');
   });
 });

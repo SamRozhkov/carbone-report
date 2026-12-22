@@ -66,6 +66,34 @@ describe('normalizeMssqlValue', () => {
     expect(normalizeMssqlValue(fraction, sql.TYPES.Decimal)).toBe(1.25);
   });
 
+  it.each([
+    ['1.25', 1.25],
+    ['0.1', 0.1],
+    ['-42.125', -42.125],
+    ['1.2300', 1.23],
+    ['0.0000001', 0.0000001],
+  ])('безопасный обычный DECIMAL %s остаётся числом', (value, expected) => {
+    expect(normalizeMssqlValue(value, sql.TYPES.Decimal)).toBe(expected);
+  });
+
+  it.each([
+    '9007199254740990.5',
+    '-9007199254740990.5',
+    '0.12345678901234567890123456789012345678',
+    '0.10000000000000000000000000000000000001',
+  ])('DECIMAL %s сохраняется строкой при потере точности Number', (value) => {
+    expect(normalizeMssqlValue(value, sql.TYPES.Decimal)).toBe(value);
+  });
+
+  it.each([
+    ['9007199254740991', 9007199254740991],
+    ['-9007199254740991', -9007199254740991],
+    ['9007199254740992', '9007199254740992'],
+    ['-9007199254740992', '-9007199254740992'],
+  ])('граница безопасного целого DECIMAL %s', (value, expected) => {
+    expect(normalizeMssqlValue(value, sql.TYPES.Decimal)).toBe(expected);
+  });
+
   it('DATE возвращает YYYY-MM-DD независимо от timezone хоста', () => {
     const value = readRaw(dateOnly('2026-12-22'), TYPES.Date);
     expect(normalizeMssqlValue(value, sql.TYPES.Date)).toBe('2026-12-22');

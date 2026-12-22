@@ -65,7 +65,12 @@ function typeName(type: unknown): string {
 function safeNumber(value: unknown): unknown {
   if (value === null) return null;
   const n = Number(value);
-  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : value;
+  if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return value;
+  const decimal = typeof value === 'string' ? /^-?\d+(?:\.(\d+))?$/.exec(value) : null;
+  if (!decimal) return n;
+  const scale = decimal[1]?.length ?? 0;
+  if (scale > 100 || (scale === 0 && !Number.isSafeInteger(n))) return value;
+  return n.toFixed(scale) === value ? n : value;
 }
 
 const pad = (value: number, length = 2) => String(value).padStart(length, '0');

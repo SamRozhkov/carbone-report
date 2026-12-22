@@ -661,6 +661,37 @@ describe('реальный SQL Server 2022 через API', () => {
       sampled: true,
       nested: [{ column: jsonRecordset, columns: [] }],
     });
+
+    const directCheck = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/check`,
+      headers: { cookie: admin },
+      payload: {
+        sql: 'SELECT DISTINCT id AS value FROM dbo.items ORDER BY id FOR JSON PATH',
+        datasourceId,
+      },
+    });
+    expect(directCheck.statusCode, directCheck.body).toBe(200);
+    expect(directCheck.json()).toEqual({
+      ok: true,
+      columns: [{ name: jsonRecordset, type: 'nvarchar' }],
+    });
+
+    const limitedProbe = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/probe`,
+      headers: { cookie: admin },
+      payload: {
+        sql: 'SELECT id AS value FROM dbo.items ORDER BY id OFFSET 0 ROWS FOR JSON PATH',
+        datasourceId,
+      },
+    });
+    expect(limitedProbe.statusCode, limitedProbe.body).toBe(200);
+    expect(limitedProbe.json()).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [{ column: jsonRecordset, columns: [{ name: 'value', type: 'number' }] }],
+    });
   });
 
   it('FOR JSON материализуется в execute/probe без разбора ordinary text; streaming maxRows сохраняется', async () => {

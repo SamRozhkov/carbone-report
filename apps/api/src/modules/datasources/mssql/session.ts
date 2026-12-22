@@ -162,13 +162,15 @@ function stripTrailingSemicolon(statement: string): string {
   return statement;
 }
 
-function allowDraftOrderBy(statement: string): string {
-  const tokens: { text: string; start: number; end: number; depth: number }[] = [];
+type DraftToken = { text: string; start: number; end: number; depth: number };
+
+function draftTokens(statement: string): DraftToken[] {
+  const tokens: DraftToken[] = [];
   let depth = 0;
   for (const segment of scanSql(statement, 'mssql')) {
     if (segment.kind !== 'code') continue;
     const body = statement.slice(segment.start, segment.end);
-    for (const match of body.matchAll(/[()]|[A-Za-z_][A-Za-z0-9_]*/g)) {
+    for (const match of body.matchAll(/[()]|[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?/g)) {
       const text = match[0];
       if (text === ')') depth = Math.max(0, depth - 1);
       tokens.push({
@@ -180,6 +182,19 @@ function allowDraftOrderBy(statement: string): string {
       if (text === '(') depth++;
     }
   }
+  return tokens;
+}
+
+function outerSelectAnchor(tokens: DraftToken[]): DraftToken | undefined {
+  const select = tokens.find((token) => token.depth === 0 && token.text.toUpperCase() === 'SELECT');
+  const modifier = select ? tokens[tokens.indexOf(select) + 1] : undefined;
+  return modifier?.depth === 0 && ['DISTINCT', 'ALL'].includes(modifier.text.toUpperCase())
+    ? modifier
+    : select;
+}
+
+function allowDraftOrderBy(statement: string): string {
+  const tokens = draftTokens(statement);
   const hasOuterOrderBy = tokens.some(
     (token, index) =>
       token.depth === 0 &&
@@ -191,22 +206,60 @@ function allowDraftOrderBy(statement: string): string {
     (token) => token.depth === 0 && ['OFFSET', 'FETCH'].includes(token.text.toUpperCase()),
   );
   if (!hasOuterOrderBy || hasOuterOffset) return statement;
-  const selectIndex = tokens.findIndex(
-    (token) => token.depth === 0 && token.text.toUpperCase() === 'SELECT',
-  );
-  if (selectIndex < 0) return statement;
-  const select = tokens[selectIndex]!;
-  let anchor = select;
-  const modifier = tokens[selectIndex + 1];
-  if (
-    modifier?.depth === 0 &&
-    (modifier.text.toUpperCase() === 'DISTINCT' || modifier.text.toUpperCase() === 'ALL')
-  ) {
-    anchor = modifier;
-  }
+  const anchor = outerSelectAnchor(tokens);
+  if (!anchor) return statement;
   const next = tokens[tokens.indexOf(anchor) + 1];
   if (next?.depth === 0 && next.text.toUpperCase() === 'TOP') return statement;
   return `${statement.slice(0, anchor.end)} TOP (100) PERCENT${statement.slice(anchor.end)}`;
+}
+
+function limitDirectJson(statement: string, limit: 0 | 1): string {
+  const tokens = draftTokens(statement);
+  const hasOuterOffset = tokens.some(
+    (token) => token.depth === 0 && ['OFFSET', 'FETCH'].includes(token.text.toUpperCase()),
+  );
+  if (hasOuterOffset) {
+    const index = tokens.findIndex(
+      (token, index) =>
+        token.depth === 0 &&
+        token.text.toUpperCase() === 'FOR' &&
+        tokens[index + 1]?.depth === 0 &&
+        tokens[index + 1]!.text.toUpperCase() === 'JSON',
+    );
+    const forJson = tokens[index];
+    if (forJson) {
+      const source = statement.slice(0, forJson.start).trimEnd();
+      const options = statement.slice(forJson.start).trimStart();
+      return `SELECT TOP (${limit}) * FROM (\n${source}\n) AS q ${options}`;
+    }
+  }
+  const anchor = outerSelectAnchor(tokens);
+  if (!anchor) return statement;
+  const topIndex = tokens.indexOf(anchor) + 1;
+  const top = tokens[topIndex];
+  if (top?.depth !== 0 || top.text.toUpperCase() !== 'TOP')
+    return `${statement.slice(0, anchor.end)} TOP (${limit})${statement.slice(anchor.end)}`;
+
+  let endIndex = topIndex + 1;
+  const expression = tokens[endIndex];
+  if (!expression) return statement;
+  if (expression.text === '(' && expression.depth === 0) {
+    do endIndex++;
+    while (
+      endIndex < tokens.length &&
+      (tokens[endIndex]!.text !== ')' || tokens[endIndex]!.depth !== 0)
+    );
+  }
+  let end = tokens[endIndex]?.end ?? expression.end;
+  if (tokens[endIndex + 1]?.text.toUpperCase() === 'PERCENT') end = tokens[++endIndex]!.end;
+  if (
+    tokens[endIndex + 1]?.text.toUpperCase() === 'WITH' &&
+    tokens[endIndex + 2]?.text.toUpperCase() === 'TIES'
+  ) {
+    endIndex += 2;
+    end = tokens[endIndex]!.end;
+  }
+  return `${statement.slice(0, top.start)}TOP (${limit})${statement.slice(end)}`;
 }
 
 type DraftRecordset = Row[] & { columns?: Columns };
@@ -243,10 +296,12 @@ async function runDraft<T>(
   try {
     assertMssqlReadOnly(what, statement);
     const parsed = parseSqlParams(statement);
+    const directJson = isMssqlDirectJson(statement);
+    const draft = stripTrailingSemicolon(statement);
     let compiled: ReturnType<typeof compileMssqlParams>;
     try {
       compiled = compileMssqlParams(
-        allowDraftOrderBy(stripTrailingSemicolon(statement)),
+        directJson ? limitDirectJson(draft, limit) : allowDraftOrderBy(draft),
         Object.fromEntries(parsed.names.map((name) => [name, null])),
       );
     } catch (error) {
@@ -258,9 +313,7 @@ async function runDraft<T>(
     let recordset: DraftRecordset;
     try {
       const result = (await request.query(
-        isMssqlDirectJson(statement)
-          ? compiled.text
-          : `SELECT TOP (${limit}) * FROM (\n${compiled.text}\n) AS q`,
+        directJson ? compiled.text : `SELECT TOP (${limit}) * FROM (\n${compiled.text}\n) AS q`,
       )) as { recordset?: DraftRecordset };
       recordset = result.recordset ?? Object.assign([], { columns: {} });
       const jsonColumns = findMssqlJsonColumns(statement);

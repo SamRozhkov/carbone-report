@@ -262,6 +262,37 @@ describe('MSSQL streaming session', () => {
     });
   });
 
+  it.each([
+    ['check', 'SELECT id FROM items FOR JSON PATH', 'SELECT TOP (0) id FROM items FOR JSON PATH'],
+    [
+      'probe',
+      'SELECT DISTINCT id FROM items FOR JSON PATH',
+      'SELECT DISTINCT TOP (1) id FROM items FOR JSON PATH',
+    ],
+    [
+      'probe',
+      'SELECT TOP (100) id FROM items FOR JSON PATH',
+      'SELECT TOP (1) id FROM items FOR JSON PATH',
+    ],
+    [
+      'check',
+      'SELECT id FROM items ORDER BY id FOR JSON PATH',
+      'SELECT TOP (0) id FROM items ORDER BY id FOR JSON PATH',
+    ],
+    [
+      'probe',
+      'SELECT id FROM items ORDER BY id OFFSET 0 ROWS FOR JSON PATH',
+      'SELECT TOP (1) * FROM (\nSELECT id FROM items ORDER BY id OFFSET 0 ROWS\n) AS q FOR JSON PATH',
+    ],
+  ])('direct FOR JSON %s применяет requested limit scanner-aware', async (kind, sql, expected) => {
+    const tx = new FakeTransaction();
+    await withSession(tx, async (session) => {
+      if (kind === 'check') await session.check({ sql, locale: 'ru' });
+      else await session.probe({ sql, locale: 'ru' });
+    });
+    expect(tx.requests[0]!.sql).toBe(expected);
+  });
+
   it('читает maxRows+1, отменяет запрос и возвращает ровно maxRows', async () => {
     const tx = new FakeTransaction();
     const originalRequest = tx.request.bind(tx);

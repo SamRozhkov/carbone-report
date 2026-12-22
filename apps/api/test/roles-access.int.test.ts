@@ -166,7 +166,7 @@ describe('редактор: справочники и доступ шаблон�
     expect((await req('GET', '/api/categories', editorA.cookie)).statusCode).toBe(200);
     const ds = await req('GET', '/api/datasources/options', editorA.cookie);
     expect(ds.statusCode, ds.body).toBe(200);
-    expect(ds.json()).toEqual([{ id: dsId, name: 'src' }]);
+    expect(ds.json()).toEqual([{ id: dsId, kind: 'postgresql', name: 'src' }]);
     const dir = await req('GET', '/api/users/directory?role=editor', editorA.cookie);
     expect(dir.statusCode, dir.body).toBe(200);
     const entries = dir.json() as UserDirectoryEntry[];

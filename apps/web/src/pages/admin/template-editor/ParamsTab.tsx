@@ -1,4 +1,5 @@
 import type {
+  DatasourceKind,
   DatasourceOption,
   ParamOptionsResult,
   ParamType,
@@ -58,8 +59,12 @@ export function sqlRefs(sql: string): string[] {
   return [...new Set([...sql.matchAll(/(?<![:\w]):([A-Za-z_]\w*)/g)].map((m) => m[1]!))];
 }
 
-/** Подсказки о сравнении: множественный параметр — через = any(:имя), одиночный — через = :имя. */
-export function anyHints(sql: string, drafts: Draft[]): string[] {
+/** PostgreSQL: множественный параметр — = any(:имя); MSSQL — IN (:имя); одиночный — = :имя. */
+export function anyHints(
+  sql: string,
+  drafts: Draft[],
+  kind: DatasourceKind = 'postgresql',
+): string[] {
   const refs = sqlCompareRefs(sql);
   const draft = (n: string) => {
     // Дубликаты имён отклонит сервер при сохранении — подсказку не гадаем.
@@ -70,7 +75,15 @@ export function anyHints(sql: string, drafts: Draft[]): string[] {
   for (const n of refs.scalar) {
     const p = draft(n);
     if (p?.multiple)
-      hints.push(i18n.t('editor:params.hintMultiple', { label: p.label || n, name: n }));
+      hints.push(
+        i18n.t(
+          kind === 'mssql' ? 'editor:params.hintMultipleMssql' : 'editor:params.hintMultiple',
+          {
+            label: p.label || n,
+            name: n,
+          },
+        ),
+      );
   }
   for (const n of refs.any) {
     const p = draft(n);
@@ -429,7 +442,11 @@ export function ParamsTab({
                     <Select
                       aria-label={t('editor:params.datasourceAria', { n })}
                       value={[d.datasourceId]}
-                      options={datasources.map((d) => ({ value: d.id, content: d.name }))}
+                      options={datasources.map((d) => ({
+                        value: d.id,
+                        content: d.name,
+                        kind: d.kind,
+                      }))}
                       onUpdate={([v]) => v && update(i, { datasourceId: v })}
                       width="max"
                     />
@@ -459,7 +476,11 @@ export function ParamsTab({
                       names: sqlRefs(d.sql).join(t('editor:listSeparator')) || '—',
                     })}
                   </Text>
-                  {anyHints(d.sql, drafts).map((h, k) => (
+                  {anyHints(
+                    d.sql,
+                    drafts,
+                    datasources.find((source) => source.id === d.datasourceId)?.kind,
+                  ).map((h, k) => (
                     <Text key={k} color="warning">
                       {h}
                     </Text>

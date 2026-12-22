@@ -219,6 +219,7 @@
   },
   "params": {
     "hintMultiple": "“{{label}}”为多选：请使用 = any(:{{name}}) 比较",
+    "hintMultipleMssql": "“{{label}}”为多选：请使用 IN (:{{name}}) 比较",
     "hintSingle": "“{{label}}”为单个值：请使用 = :{{name}} 比较",
     "check": "检查",
     "checkAria": "检查：参数 {{n}}",

@@ -131,7 +131,7 @@ export function SettingsTab({
           aria-label={t('editor:settings.datasourceDefault')}
           value={[datasourceId]}
           onUpdate={([v]) => v && setDatasourceId(v)}
-          options={datasources.map((d) => ({ value: d.id, content: d.name }))}
+          options={datasources.map((d) => ({ value: d.id, content: d.name, kind: d.kind }))}
           width="max"
         />
       </Field>

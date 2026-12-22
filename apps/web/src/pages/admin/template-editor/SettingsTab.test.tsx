@@ -31,6 +31,7 @@ describe('SettingsTab', () => {
         body: [
           {
             id: 'd1',
+            kind: 'postgresql',
             name: 'Склад',
             host: 'h',
             port: 5432,

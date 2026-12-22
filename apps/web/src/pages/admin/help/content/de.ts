@@ -534,6 +534,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       'Summen, Zwischensummen und Nummerierung lassen sich auch in der Vorlage bilden — siehe Abschnitt „Summen und Nummerierung“. Gruppen mit Zwischensummen werden ebenfalls in der Vorlage gebildet (`:set` + `aggSum`). SQL ist dort nötig, wo die Vorlage nicht weiterkommt: Filtern mit einer ODER-Bedingung und absteigendes Sortieren; bei sehr großen Mengen (Zehntausende Zeilen) sind Summen mit Filter in Klammern in SQL schneller berechnet.',
       'Zahlen aus PostgreSQL (`numeric`, `bigint`) kommen als Zahlen in den Daten an, `date` als Zeichenkette JJJJ-MM-TT, `json` als Objekte und Arrays.',
+      'Der Administrator wählt den Typ beim Anlegen der Datenquelle: PostgreSQL (Port 5432) oder Microsoft SQL Server (Port 1433, Anmeldung mit SQL-Server-Benutzername und -Passwort). Für beide stehen dieselben SSL/TLS-Modi zur Verfügung. Ein Mehrfachparameter wird in PostgreSQL als `= any(:param)` und in Microsoft SQL Server als `IN (:param)` geschrieben.',
     ],
     examples: [
       {

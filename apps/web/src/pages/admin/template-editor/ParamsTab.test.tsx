@@ -456,6 +456,59 @@ describe('ParamsTab', () => {
     ).toBeInTheDocument();
   });
 
+  it('подсказка множественного параметра зависит от типа подключения SQL-списка', () => {
+    const q = withQuery.params[1]!;
+    const tpl = {
+      ...t,
+      params: [
+        {
+          ...q,
+          name: 'company',
+          label: 'Компания',
+          sql: 'select 1',
+          multiple: true,
+          dependsOn: [],
+        },
+        {
+          ...q,
+          name: 'pg_invoice',
+          label: 'Счёт PG',
+          sql: 'select 1 where c = :company',
+          datasourceId: 'd1',
+          dependsOn: ['company'],
+        },
+        {
+          ...q,
+          name: 'ms_invoice',
+          label: 'Счёт MS',
+          sql: 'select 1 where c = :company',
+          datasourceId: 'd2',
+          dependsOn: ['company'],
+        },
+      ],
+    } as TemplateAdminDetails;
+    renderWithProviders(
+      <ParamsTab
+        datasources={[datasources[0]!, { ...datasources[1]!, kind: 'mssql' }]}
+        template={tpl}
+      />,
+    );
+    expect(
+      screen.getByText('«Компания» — множественный выбор: сравнивайте через = any(:company)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('«Компания» — множественный выбор: сравнивайте через IN (:company)'),
+    ).toBeInTheDocument();
+  });
+
+  it('anyHints: для MSSQL множественный параметр сравнивается через IN (:имя)', () => {
+    const d = (name: string) =>
+      ({ id: 0, name, label: name, type: 'query', multiple: true, sql: '' }) as never;
+    expect(anyHints('where c = :m', [d('m')], 'mssql')).toEqual([
+      '«m» — множественный выбор: сравнивайте через IN (:m)',
+    ]);
+  });
+
   it('anyHints: комментарии, массивные формы, дубликаты имён и не-query параметры без подсказки', () => {
     const d = (name: string, over: object = {}) =>
       ({ id: 0, name, label: name, type: 'query', multiple: true, sql: '', ...over }) as never;

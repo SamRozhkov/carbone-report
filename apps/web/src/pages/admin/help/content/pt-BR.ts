@@ -530,6 +530,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       'Os totais, os subtotais e a numeração também podem ser feitos no modelo: veja a seção “Totais e numeração”. Os grupos com subtotais também são construídos no modelo (`:set` + `aggSum`). O SQL é necessário onde o modelo não basta: filtrar com uma condição OU e ordenar de forma decrescente; em conjuntos muito grandes (dezenas de milhares de linhas), os totais com um filtro entre colchetes são calculados mais rápido no SQL.',
       'Os números do PostgreSQL (`numeric`, `bigint`) chegam aos dados como números, `date` como uma string YYYY-MM-DD e `json` como objetos e arrays.',
+      'O administrador escolhe o tipo ao criar a fonte de dados: PostgreSQL (porta 5432) ou Microsoft SQL Server (porta 1433, autenticação do SQL Server por usuário e senha). Os mesmos modos SSL/TLS estão disponíveis para ambos. Um parâmetro com múltiplos valores usa `= any(:param)` no PostgreSQL e `IN (:param)` no Microsoft SQL Server.',
     ],
     examples: [
       {

@@ -1,10 +1,11 @@
-import type { DatasourceBody, DatasourceDto } from '@carbone-reports/shared';
+import type { DatasourceBody, DatasourceDto, DatasourceKind } from '@carbone-reports/shared';
 import {
   Alert,
   Button,
   Dialog,
   NumberInput,
   RadioGroup,
+  Select,
   TextArea,
   TextInput,
 } from '@gravity-ui/uikit';
@@ -19,6 +20,8 @@ import { GeneralError } from '../../components/GeneralError';
 
 type SslMode = DatasourceBody['sslMode'];
 
+const defaultPort = (kind: DatasourceKind) => (kind === 'mssql' ? 1433 : 5432);
+
 export function DatasourceDialog({
   open,
   datasource,
@@ -32,16 +35,17 @@ export function DatasourceDialog({
   const queryClient = useQueryClient();
   const editing = !!datasource;
   const [form, setForm] = useState({
+    kind: datasource?.kind ?? ('postgresql' as DatasourceKind),
     name: datasource?.name ?? '',
     host: datasource?.host ?? '',
-    port: (datasource?.port ?? 5432) as number | null,
+    port: (datasource?.port ?? defaultPort(datasource?.kind ?? 'postgresql')) as number | null,
     database: datasource?.database ?? '',
     username: datasource?.username ?? '',
     password: '',
     sslMode: (datasource?.sslMode ?? 'disable') as SslMode,
     sslCa: datasource?.sslCa ?? '',
   });
-  // Пустой порт не подменяем на 5432: при сохранении — ошибка у поля, запрос не уходит (§22.5).
+  // Пустой порт не подменяем значением по умолчанию: при сохранении — ошибка у поля, запрос не уходит (§22.5).
   const [portMissing, setPortMissing] = useState(false);
   const body = (): DatasourceBody => {
     const { password, sslCa, port, ...rest } = form;
@@ -65,7 +69,8 @@ export function DatasourceDialog({
   const savedOnly = editing && !form.password;
   const connDirty =
     !!datasource &&
-    (form.host !== datasource.host ||
+    (form.kind !== datasource.kind ||
+      form.host !== datasource.host ||
       form.port !== datasource.port ||
       form.database !== datasource.database ||
       form.username !== datasource.username ||
@@ -92,6 +97,16 @@ export function DatasourceDialog({
     save.reset();
     setForm((f) => ({ ...f, [k]: v }));
   };
+  const changeKind = (kind: DatasourceKind) => {
+    test.reset();
+    save.reset();
+    setPortMissing(false);
+    setForm((f) => ({
+      ...f,
+      kind,
+      port: f.port === defaultPort(f.kind) ? defaultPort(kind) : f.port,
+    }));
+  };
   const errors = fieldErrors(save.error);
   const text = (k: 'name' | 'host' | 'database' | 'username', label: string) => (
     <Field label={label} error={errors[k]}>
@@ -112,6 +127,18 @@ export function DatasourceDialog({
       />
       <Dialog.Body>
         <div className="cr-form">
+          <Field label={t('admin:dsDialog.kind')} error={errors.kind}>
+            <Select
+              aria-label={t('admin:dsDialog.kind')}
+              value={[form.kind]}
+              options={[
+                { value: 'postgresql', content: 'PostgreSQL' },
+                { value: 'mssql', content: 'Microsoft SQL Server' },
+              ]}
+              onUpdate={([v]) => v && changeKind(v as DatasourceKind)}
+              width="max"
+            />
+          </Field>
           {text('name', t('admin:field.name'))}
           {text('host', t('admin:dsDialog.host'))}
           <Field
@@ -190,7 +217,17 @@ export function DatasourceDialog({
           <GeneralError
             error={save.error}
             errors={errors}
-            shown={['name', 'host', 'port', 'database', 'username', 'password', 'sslMode', 'sslCa']}
+            shown={[
+              'kind',
+              'name',
+              'host',
+              'port',
+              'database',
+              'username',
+              'password',
+              'sslMode',
+              'sslCa',
+            ]}
           />
         </div>
       </Dialog.Body>

@@ -89,6 +89,9 @@
     "empty": "Noch keine Vorlagen"
   },
   "datasources": {
+    "kind": "Typ",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
     "address": "Adresse",
     "dbUser": "DB-Benutzer",
     "sslVerified": "SSL, geprüft",
@@ -100,6 +103,7 @@
   "dsDialog": {
     "titleEdit": "Datenquelle",
     "titleNew": "Neue Datenquelle",
+    "kind": "Datenquellentyp",
     "host": "Host",
     "port": "Port",
     "portRequired": "Port angeben",

@@ -89,6 +89,9 @@
     "empty": "Ainda não há modelos"
   },
   "datasources": {
+    "kind": "Tipo",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
     "address": "Endereço",
     "dbUser": "Usuário do BD",
     "sslVerified": "SSL, com verificação",
@@ -100,6 +103,7 @@
   "dsDialog": {
     "titleEdit": "Fonte de dados",
     "titleNew": "Nova fonte de dados",
+    "kind": "Tipo de fonte de dados",
     "host": "Host",
     "port": "Porta",
     "portRequired": "informe a porta",

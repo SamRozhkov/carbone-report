@@ -41,6 +41,11 @@ export function DatasourcesPage() {
   const columns: TableColumnConfig<DatasourceDto>[] = [
     { id: 'name', name: t('admin:field.name'), template: (d) => d.name },
     {
+      id: 'kind',
+      name: t('admin:datasources.kind'),
+      template: (d) => t(`admin:datasources.kind_${d.kind}`),
+    },
+    {
       id: 'address',
       name: t('admin:datasources.address'),
       template: (d) => `${d.host}:${d.port}/${d.database}`,

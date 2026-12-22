@@ -1,0 +1,272 @@
+import { EventEmitter } from 'node:events';
+import sql from 'mssql';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Deadline } from '../../../lib/deadline';
+import { AppError, text } from '../../../lib/errors';
+import type { SourceSession } from '../adapter';
+import { withMssqlReadOnly } from './session';
+
+const what = text('sql.check');
+
+type Run = (request: FakeRequest) => void;
+
+class FakeRequest extends EventEmitter {
+  stream = false;
+  inputs: Array<{ name: string; value: unknown }> = [];
+  sql = '';
+  run: Run = () => {};
+  cancel = vi.fn(() => {
+    this.emit('error', Object.assign(new Error('Canceled.'), { code: 'ECANCEL' }));
+    this.emit('done');
+  });
+
+  input(name: string, value: unknown): this {
+    this.inputs.push({ name, value });
+    return this;
+  }
+
+  query(command: string): Promise<unknown> {
+    this.sql = command;
+    this.run(this);
+    return Promise.resolve({});
+  }
+}
+
+class FakeTransaction {
+  requests: FakeRequest[] = [];
+  overrides: Array<number | undefined> = [];
+  begin = vi.fn(async (_level?: number) => this);
+  rollback = vi.fn(async () => {});
+  connection: { hasError: boolean } | null = null;
+
+  get _acquiredConnection(): { hasError: boolean } | null {
+    return this.connection;
+  }
+
+  request(config?: { requestTimeout?: number }): FakeRequest {
+    this.overrides.push(config?.requestTimeout);
+    const request = new FakeRequest();
+    this.requests.push(request);
+    return request;
+  }
+}
+
+class FakePool {
+  connected = false;
+  connect = vi.fn(async () => {
+    this.connected = true;
+    return this;
+  });
+  release = vi.fn(async (_connection: unknown) => {});
+
+  constructor(readonly tx: FakeTransaction) {}
+
+  transaction(): FakeTransaction {
+    return this.tx;
+  }
+}
+
+async function withSession(
+  tx: FakeTransaction,
+  fn: (session: SourceSession) => Promise<unknown>,
+  secret = 'super-secret-password',
+) {
+  const pool = new FakePool(tx);
+  return {
+    pool,
+    result: await withMssqlReadOnly(pool as never, 'Reports', 5000, fn, [secret]),
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('MSSQL streaming session', () => {
+  it('выполняет scalar/array/null как отдельные typed inputs в REPEATABLE READ транзакции', async () => {
+    const tx = new FakeTransaction();
+    const { result } = await withSession(tx, (session) =>
+      session.execute({
+        what,
+        sql: 'SELECT :scalar AS value WHERE id IN (:ids) AND :nil IS NULL',
+        params: { scalar: 'bound-value', ids: [10, 20], nil: null },
+        limit: 10,
+      }),
+    );
+
+    const request = tx.requests[0]!;
+    expect(tx.begin).toHaveBeenCalledWith(sql.ISOLATION_LEVEL.REPEATABLE_READ);
+    expect(request.stream).toBe(true);
+    expect(request.sql).toBe('SELECT @p1 AS value WHERE id IN (@p2_1, @p2_2) AND @p3 IS NULL');
+    expect(request.inputs).toEqual([
+      { name: 'p1', value: 'bound-value' },
+      { name: 'p2_1', value: 10 },
+      { name: 'p2_2', value: 20 },
+      { name: 'p3', value: null },
+    ]);
+    expect(tx.rollback).toHaveBeenCalledOnce();
+    expect(result).toEqual({ columns: [], rows: [], truncated: false });
+  });
+
+  it('стримит recordset/row и нормализует значения по Tedious column type', async () => {
+    const streamingTx = new FakeTransaction();
+    const originalRequest = streamingTx.request.bind(streamingTx);
+    streamingTx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit('recordset', {
+          value: { name: 'value', type: sql.TYPES.BigInt },
+        });
+        req.emit('row', { value: '9007199254740992' });
+      };
+      return request;
+    };
+    const streamed = await withSession(streamingTx, (session) =>
+      session.execute({ what, sql: 'SELECT value', params: {}, limit: 10 }),
+    );
+    expect(streamed.result).toEqual({
+      columns: ['value'],
+      rows: [{ value: '9007199254740992' }],
+      truncated: false,
+    });
+  });
+
+  it('читает maxRows+1, отменяет запрос и возвращает ровно maxRows', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit('recordset', { value: { name: 'value', type: sql.TYPES.Int } });
+        for (const value of [1, 2, 3]) req.emit('row', { value });
+      };
+      return request;
+    };
+
+    const { result } = await withSession(tx, (session) =>
+      session.execute({ what, sql: 'SELECT value', params: {}, limit: 2 }),
+    );
+    expect(result).toEqual({
+      columns: ['value'],
+      rows: [{ value: 1 }, { value: 2 }],
+      truncated: true,
+    });
+    expect(tx.requests[0]!.cancel).toHaveBeenCalledOnce();
+    expect(tx.rollback).toHaveBeenCalledOnce();
+  });
+
+  it('ограничивает requestTimeout остатком deadline', async () => {
+    let now = 1000;
+    const deadline = new Deadline(100, () => now);
+    const tx = new FakeTransaction();
+    await withSession(tx, (session) => {
+      now = 1025;
+      return session.execute({ what, sql: 'SELECT 1', params: {}, limit: 1, deadline });
+    });
+    expect(tx.overrides).toEqual([75]);
+  });
+
+  it('при истечении deadline вызывает cancel и возвращает TIMEOUT', async () => {
+    vi.useFakeTimers();
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.query = () => new Promise<unknown>((resolve) => request.once('done', resolve));
+      return request;
+    };
+
+    const promise = withMssqlReadOnly(new FakePool(tx) as never, 'Reports', 5000, (session) =>
+      session.execute({
+        what,
+        sql: 'SELECT 1',
+        params: {},
+        limit: 1,
+        deadline: new Deadline(20),
+      }),
+    );
+    const assertion = expect(promise).rejects.toMatchObject({ code: 'TIMEOUT', status: 504 });
+    await vi.advanceTimersByTimeAsync(20);
+    await assertion;
+    expect(tx.requests[0]!.cancel).toHaveBeenCalledOnce();
+    expect(tx.rollback).toHaveBeenCalledOnce();
+  });
+
+  it('не маскирует ошибку сервера ожидаемой отменой по maxRows', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit('error', Object.assign(new Error('real failure'), { code: 'EREQUEST' }));
+        req.emit('error', Object.assign(new Error('Canceled.'), { code: 'ECANCEL' }));
+      };
+      return request;
+    };
+
+    await expect(
+      withSession(tx, (session) =>
+        session.execute({ what, sql: 'SELECT 1', params: {}, limit: 1 }),
+      ),
+    ).rejects.toMatchObject({ code: 'SQL_ERROR' });
+  });
+
+  it('не принимает неожиданный ECANCEL за успешное завершение', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit('error', Object.assign(new Error('Canceled.'), { code: 'ECANCEL' }));
+      };
+      return request;
+    };
+
+    await expect(
+      withSession(tx, (session) =>
+        session.execute({ what, sql: 'SELECT 1', params: {}, limit: 1 }),
+      ),
+    ).rejects.toMatchObject({ code: 'SQL_ERROR' });
+  });
+
+  it('при ошибке rollback уничтожает удерживаемое соединение и скрывает секреты', async () => {
+    const tx = new FakeTransaction();
+    const connection = { hasError: false };
+    tx.connection = connection;
+    tx.rollback = vi.fn(async () => {
+      throw new Error('cleanup failed: super-secret-password');
+    });
+
+    const pool = new FakePool(tx);
+    await expect(
+      withMssqlReadOnly(pool as never, 'Reports', 5000, async () => 'ok', [
+        'super-secret-password',
+      ]),
+    ).rejects.toMatchObject({ code: 'DATASOURCE_UNAVAILABLE' });
+    expect(connection.hasError).toBe(true);
+    expect(pool.release).toHaveBeenCalledWith(connection);
+  });
+
+  it('ошибка SQL не содержит пароль в message/details/internal', async () => {
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.run = (req) => {
+        req.emit(
+          'error',
+          Object.assign(new Error('failed with super-secret-password'), { code: 'EREQUEST' }),
+        );
+      };
+      return request;
+    };
+
+    const error = await withSession(tx, (session) =>
+      session.execute({ what, sql: 'SELECT 1', params: {}, limit: 1 }),
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AppError);
+    expect(JSON.stringify(error)).not.toContain('super-secret-password');
+    expect((error as Error).message).not.toContain('super-secret-password');
+    expect((error as AppError).internal).not.toContain('super-secret-password');
+  });
+});

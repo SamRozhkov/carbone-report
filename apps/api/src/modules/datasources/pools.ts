@@ -6,6 +6,7 @@ import type { SourcePools } from '../../deps';
 import { decryptSecret } from '../../lib/crypto';
 import { notFound } from '../../lib/errors';
 import type { DatasourceConnection, SourceAdapter } from './adapter';
+import { createMssqlAdapter } from './mssql';
 import { createPostgresqlAdapter } from './postgresql';
 
 export function connParamsFromRow(row: DatasourceRow, key: Buffer): DatasourceConnection {
@@ -25,6 +26,8 @@ export function createSourceAdapter(connection: DatasourceConnection): SourceAda
   switch (connection.kind) {
     case 'postgresql':
       return createPostgresqlAdapter(connection);
+    case 'mssql':
+      return createMssqlAdapter(connection);
     default:
       throw new Error(`unsupported datasource kind: ${connection.kind}`);
   }

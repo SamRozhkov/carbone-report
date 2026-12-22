@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Config } from '../../config';
 import type { Db } from '../../db/client';
 import type { DatasourceRow } from '../../db/schema';
@@ -61,5 +61,38 @@ describe('SourcePools', () => {
     const second = await pools.get(row.id);
     expect(second.adapter).not.toBe(first.adapter);
     await pools.closeAll();
+  });
+
+  it('выбирает MSSQL-адаптер и закрывает его при invalidate/closeAll', async () => {
+    const encryptionKey = Buffer.alloc(32, 2);
+    const row: DatasourceRow = {
+      id: '22222222-2222-2222-2222-222222222222',
+      kind: 'mssql',
+      name: 'MSSQL',
+      host: 'localhost',
+      port: 1433,
+      database: 'reports',
+      username: 'reader',
+      passwordEnc: encryptSecret('secret', encryptionKey),
+      sslMode: 'disable',
+      sslCa: null,
+      createdAt: new Date('2026-12-22T00:00:00Z'),
+    };
+    const db = {
+      select: () => ({ from: () => ({ where: async () => [row] }) }),
+    } as unknown as Db;
+    const pools = createSourcePools({ db, config: { encryptionKey } as Config });
+
+    const first = await pools.get(row.id);
+    expect(first.adapter.kind).toBe('mssql');
+    const close = vi.spyOn(first.adapter, 'close');
+    await pools.invalidate(row.id);
+    expect(close).toHaveBeenCalledOnce();
+
+    const second = await pools.get(row.id);
+    expect(second.adapter).not.toBe(first.adapter);
+    const closeAll = vi.spyOn(second.adapter, 'close');
+    await pools.closeAll();
+    expect(closeAll).toHaveBeenCalledOnce();
   });
 });

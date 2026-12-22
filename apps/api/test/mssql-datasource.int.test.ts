@@ -625,6 +625,42 @@ describe('реальный SQL Server 2022 через API', () => {
     );
     expect(emptyNested.statusCode, emptyNested.body).toBe(200);
     expect(emptyNested.json().rows).toEqual([{ rows: [] }]);
+
+    const directProbe = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/probe`,
+      headers: { cookie: admin },
+      payload: { sql: `${values} FOR JSON PATH`, datasourceId },
+    });
+    expect(directProbe.statusCode, directProbe.body).toBe(200);
+    expect(directProbe.json()).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [
+        {
+          column: jsonRecordset,
+          columns: [
+            { name: 'unsafeBigInt', type: 'text' },
+            { name: 'unsafeDecimal', type: 'text' },
+            { name: 'safeInt', type: 'number' },
+            { name: 'safeDecimal', type: 'number' },
+          ],
+        },
+      ],
+    });
+
+    const emptyProbe = await t.app.inject({
+      method: 'POST',
+      url: `/api/templates/${templateId}/queries/probe`,
+      headers: { cookie: admin },
+      payload: { sql: 'SELECT id FROM dbo.items WHERE 1 = 0 FOR JSON PATH', datasourceId },
+    });
+    expect(emptyProbe.statusCode, emptyProbe.body).toBe(200);
+    expect(emptyProbe.json()).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [{ column: jsonRecordset, columns: [] }],
+    });
   });
 
   it('FOR JSON материализуется в execute/probe без разбора ordinary text; streaming maxRows сохраняется', async () => {

@@ -228,6 +228,40 @@ describe('MSSQL streaming session', () => {
     });
   });
 
+  it('probe direct FOR JSON PATH использует sentinel и lossless nested metadata', async () => {
+    const column = 'JSON_F52E2B61-18A1-11d1-B105-00805F49916B';
+    const tx = new FakeTransaction();
+    const originalRequest = tx.request.bind(tx);
+    tx.request = (config) => {
+      const request = originalRequest(config);
+      request.query = async () => ({
+        recordset: Object.assign([{ [column]: '[{"big":9223372036854775807,"safe":42}]' }], {
+          columns: { [column]: { name: column, type: sql.TYPES.NVarChar } },
+        }),
+      });
+      return request;
+    };
+    const { result } = await withSession(tx, (session) =>
+      session.probe({
+        sql: 'SELECT id FROM items FOR JSON PATH',
+        locale: 'ru',
+      }),
+    );
+    expect(result).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [
+        {
+          column,
+          columns: [
+            { name: 'big', type: 'text' },
+            { name: 'safe', type: 'number' },
+          ],
+        },
+      ],
+    });
+  });
+
   it('читает maxRows+1, отменяет запрос и возвращает ровно maxRows', async () => {
     const tx = new FakeTransaction();
     const originalRequest = tx.request.bind(tx);

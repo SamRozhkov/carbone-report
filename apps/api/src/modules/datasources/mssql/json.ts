@@ -33,6 +33,18 @@ function tokens(sql: string): Token[] {
   return out;
 }
 
+export function isMssqlDirectJson(sql: string): boolean {
+  const sqlTokens = tokens(sql);
+  let depth = 0;
+  for (let index = 0; index < sqlTokens.length - 1; index++) {
+    if (sqlTokens[index]?.text === '(') depth++;
+    else if (sqlTokens[index]?.text === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && isWord(sqlTokens[index], 'FOR') && isWord(sqlTokens[index + 1], 'JSON'))
+      return true;
+  }
+  return false;
+}
+
 export function findMssqlJsonColumns(sql: string): ReadonlySet<string> {
   const sqlTokens = tokens(sql);
   const columns = new Set<string>();

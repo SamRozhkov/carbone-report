@@ -408,23 +408,33 @@ export async function withMssqlReadOnly<T>(
 
   const tx = pool.transaction();
   let began = false;
+  let result!: T;
+  let failed = false;
   let failure: unknown;
+  let rollbackFailed = false;
+  let rollbackFailure: unknown;
   try {
     await tx.begin(sql.ISOLATION_LEVEL.REPEATABLE_READ);
     began = true;
-    return await fn(createMssqlSession(tx, timeoutMs, secrets));
+    result = await fn(createMssqlSession(tx, timeoutMs, secrets));
   } catch (error) {
+    failed = true;
     failure = error;
-    if (error instanceof AppError) throw error;
-    throw connectionLost(sourceName, error, secrets);
   } finally {
     if (began) {
       try {
         await tx.rollback();
       } catch (error) {
+        rollbackFailed = true;
+        rollbackFailure = error;
         await discardBrokenTransaction(pool, tx).catch(() => {});
-        if (failure === undefined) throw connectionLost(sourceName, error, secrets);
       }
     }
   }
+  if (failed) {
+    if (failure instanceof AppError) throw failure;
+    throw connectionLost(sourceName, failure, secrets);
+  }
+  if (rollbackFailed) throw connectionLost(sourceName, rollbackFailure, secrets);
+  return result;
 }

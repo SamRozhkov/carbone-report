@@ -21,7 +21,7 @@ function dateOnly(value: string): Buffer {
   return buffer;
 }
 
-function decimal(value: bigint, scale = 0): Buffer {
+function decimal(value: bigint): Buffer {
   const negative = value < 0;
   let remaining = negative ? -value : value;
   const bytes = Buffer.alloc(16);
@@ -64,7 +64,7 @@ describe('normalizeMssqlValue', () => {
     const safe = readRaw(decimal(42n), { name: 'NumericN' });
     expect(normalizeMssqlValue(safe, sql.TYPES.Numeric)).toBe(42);
 
-    const fraction = readRaw(decimal(125n, 2), { name: 'DecimalN' }, 2);
+    const fraction = readRaw(decimal(125n), { name: 'DecimalN' }, 2);
     expect(fraction).toBe('1.25');
     expect(normalizeMssqlValue(fraction, sql.TYPES.Decimal)).toBe(1.25);
   });

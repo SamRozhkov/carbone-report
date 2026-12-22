@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { datasources, templateQueries, templates } from '../src/db/schema';
 import { decryptSecret } from '../src/lib/crypto';
+import { text } from '../src/lib/errors';
 import {
   createSourceDatabase,
   createTestApp,
@@ -25,6 +26,13 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 const body = () => ({ name: 'Склад', ...src, sslMode: 'disable' });
+
+async function querySource(id: string, sql: string) {
+  const { adapter, name } = await t.deps.sources.get(id);
+  return adapter.withReadOnly(name, 5000, (session) =>
+    session.execute({ what: text('sql.query', { key: 'test' }), sql, params: {}, limit: 10 }),
+  );
+}
 
 describe('datasources', () => {
   it('user → 403', async () => {
@@ -104,8 +112,7 @@ describe('datasources', () => {
       headers: { cookie: admin },
       payload: body(),
     });
-    const { pool } = await t.deps.sources.get(created.json().id);
-    const r = await pool.query('select price, d from items');
+    const r = await querySource(created.json().id, 'select price, d from items');
     expect(r.rows[0]).toEqual({ price: 9.5, d: '2026-01-31' });
   });
 
@@ -116,8 +123,8 @@ describe('datasources', () => {
       headers: { cookie: admin },
       payload: body(),
     });
-    const { pool } = await t.deps.sources.get(created.json().id);
-    const r = await pool.query(
+    const r = await querySource(
+      created.json().id,
       'select 9007199254740993::int8 as big, 42::int8 as small, 12345678901234567890.5::numeric as huge',
     );
     expect(r.rows[0]).toEqual({
@@ -160,7 +167,7 @@ describe('datasources', () => {
     });
     const id = created.json().id;
     const first = await t.deps.sources.get(id);
-    await first.pool.query('select 1');
+    await querySource(id, 'select 1');
     await t.app.inject({
       method: 'PATCH',
       url: `/api/datasources/${id}`,
@@ -168,8 +175,8 @@ describe('datasources', () => {
       payload: { ...body(), password: 'wrong' },
     });
     const second = await t.deps.sources.get(id);
-    expect(second.pool).not.toBe(first.pool);
-    await expect(second.pool.query('select 1')).rejects.toThrow();
+    expect(second.adapter).not.toBe(first.adapter);
+    await expect(querySource(id, 'select 1')).rejects.toThrow();
   });
 
   it('удаление: 204, затем пул недоступен (404)', async () => {

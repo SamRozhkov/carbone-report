@@ -1,5 +1,3 @@
-import type pg from 'pg';
-import Cursor from 'pg-cursor';
 import cookie from '@fastify/cookie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator } from '@carbone-reports/shared/i18n/server';
@@ -17,6 +15,7 @@ import {
 import { registerErrorHandler, notFound } from '../../lib/errors';
 import { makeGuards } from '../auth/guards';
 import { sessionCookieName, signSession } from '../auth/session';
+import type { SourceAdapter, SourceSession } from '../datasources/adapter';
 import type { SourceResolver } from '../queries/executor';
 import { registerReportRoutes } from './routes';
 
@@ -95,41 +94,37 @@ function fakeDb(rows: TableRows): Db {
   return { select: () => chain(undefined, []) } as unknown as Db;
 }
 
-/** Фейковый источник: служебные запросы транзакции — шаблонно, курсору — rowsFor(sql). */
+/** Фейковый источник отвечает через общий SourceSession. */
 function fakeSource(rowsFor: (sql: string) => Row[], name = 'src') {
   const resolverCalls: string[] = [];
-  const client = {
-    query(sql: unknown): unknown {
-      if (sql instanceof Cursor) {
-        const c = sql as unknown as { text: string };
-        const rows = rowsFor(c.text);
-        let read = false;
-        return {
-          read(
-            _n: number,
-            cb: (err: Error | undefined, r: Row[], f?: { fields?: unknown[] }) => void,
-          ) {
-            if (read) return cb(undefined, [], { fields: [] });
-            read = true;
-            cb(undefined, rows, { fields: rows[0] ? Object.keys(rows[0]) : [] });
-          },
-          close: () => Promise.resolve(),
-        };
-      }
-      const text = sql as string;
-      if (text.includes('transaction_timestamp'))
-        return Promise.resolve({ rows: [{ ts: 'ts', st: '1000', ro: 'on' }] });
-      return Promise.resolve({ rows: [] });
-    },
-    on: () => {},
-    removeListener: () => {},
-    release: vi.fn(),
+  const session: SourceSession = {
+    execute: vi.fn(async ({ sql }) => {
+      const rows = rowsFor(sql);
+      return {
+        columns: rows[0] ? Object.keys(rows[0]) : [],
+        rows,
+        truncated: false,
+      };
+    }),
+    check: vi.fn(),
+    probe: vi.fn(),
+    listTables: vi.fn(),
+    describeTable: vi.fn(),
   };
-  const pool = { connect: () => Promise.resolve(client) } as unknown as pg.Pool;
+  const adapter: SourceAdapter = {
+    kind: 'postgresql',
+    testConnection: vi.fn(),
+    withReadOnly: async <T>(
+      _sourceName: string,
+      _timeoutMs: number,
+      fn: (session: SourceSession) => Promise<T>,
+    ): Promise<T> => fn(session),
+    close: vi.fn(),
+  };
   const sources: SourceResolver = {
     get: async (id: string) => {
       resolverCalls.push(id);
-      return { pool, name };
+      return { adapter, name };
     },
   };
   return { sources, resolverCalls };

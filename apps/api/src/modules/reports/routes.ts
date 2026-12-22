@@ -342,8 +342,8 @@ export function registerReportRoutes(app: App, deps: AppDeps, guards: Guards): v
     async (req) => {
       const full = await loadTemplateFull(db, req.params.id);
       const dsId = req.body.datasourceId ?? full.row.datasourceId;
-      const { pool, name } = await deps.sources.get(dsId);
-      return previewQuery(pool, name, req.body.sql, req.body.params, {
+      const { adapter, name } = await deps.sources.get(dsId);
+      return previewQuery(adapter, name, req.body.sql, req.body.params, {
         timeoutMs: deps.config.queryTimeoutMs,
         maxRows: deps.config.queryMaxRows,
         previewRows: PREVIEW_ROWS,

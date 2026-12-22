@@ -107,7 +107,7 @@ export async function optionsForParam(
   const waitingFor: string[] = [];
   for (const ref of paramRefs(def)) {
     const parent = byName.get(ref);
-    // Ссылки проверены при сохранении; неизвестную readQuery отклонит с ошибкой CONFIG.
+    // Ссылки проверены при сохранении; неизвестный параметр session.execute отклонит с CONFIG.
     if (parent && parent.required && isEmptyValue(resolve(parent))) waitingFor.push(ref);
   }
   if (waitingFor.length > 0) return { options: [], waitingFor };

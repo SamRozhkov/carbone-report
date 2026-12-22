@@ -6,7 +6,6 @@ import type { PdfProtectJob } from './modules/pdf/protect';
 import type { Inflight } from './lib/inflight';
 import type { OutputFormat, TemplateExt } from '@carbone-reports/shared';
 import type { Redis } from 'ioredis';
-import type pg from 'pg';
 import type { Config } from './config';
 import type { Db } from './db/client';
 import type { RunFileGate } from './lib/run-file-gate';
@@ -15,6 +14,7 @@ import type { LdapAuthenticator } from './modules/auth/ldap';
 import type { OidcClient } from './modules/auth/oidc-client';
 import type { AgentClient } from './modules/backups/agent-client';
 import type { RenderHandoff } from './modules/render/handoff';
+import type { SourceAdapter } from './modules/datasources/adapter';
 
 export interface TemplateFileRef {
   id: string;
@@ -90,7 +90,7 @@ export interface OnlyOfficeCommands {
 export type FileFetcher = (url: string) => Promise<Buffer>;
 
 export interface SourcePools {
-  get(datasourceId: string): Promise<{ pool: pg.Pool; name: string }>;
+  get(datasourceId: string): Promise<{ adapter: SourceAdapter; name: string }>;
   invalidate(datasourceId: string): Promise<void>;
   closeAll(): Promise<void>;
 }

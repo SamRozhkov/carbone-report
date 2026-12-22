@@ -1,7 +1,6 @@
-import type pg from 'pg';
-import Cursor from 'pg-cursor';
 import { describe, expect, it, vi } from 'vitest';
-import type { TemplateParam, TemplateQuery } from '@carbone-reports/shared';
+import type { ParamValue, TemplateParam, TemplateQuery } from '@carbone-reports/shared';
+import type { SourceAdapter, SourceSession } from '../datasources/adapter';
 import { AppError } from '../../lib/errors';
 import {
   groupBySource,
@@ -14,63 +13,49 @@ import {
 
 type Row = Record<string, unknown>;
 
-/**
- * Фейковый источник: служебные запросы транзакции отвечают шаблонно (guard сходится),
- * курсору запроса — строки из rowsFor(sql, values). Пишет порядок пользовательских SQL
- * и считает BEGIN/ROLLBACK, чтобы проверять число транзакций на пул.
- */
-function fakeSource(rowsFor: (sql: string, values: unknown[]) => Row[], name = 'src') {
+/** Фейковый адаптер возвращает строки через контракт SourceSession, без PostgreSQL-драйвера. */
+function fakeSource(
+  rowsFor: (sql: string, params: Record<string, ParamValue>) => Row[],
+  name = 'src',
+) {
   const queries: string[] = [];
-  const begins: string[] = [];
-  const rollbacks: string[] = [];
-  const release = vi.fn();
-  const client = {
-    query(sql: unknown, _values?: unknown[]): unknown {
-      if (sql instanceof Cursor) {
-        const c = sql as unknown as { text: string; values?: unknown[] };
-        queries.push(c.text);
-        const rows = rowsFor(c.text, c.values ?? []);
-        let read = false;
-        // pg возвращает субмиттабл синхронно — readQuery не делает await на query(cursor).
-        return {
-          read(
-            _n: number,
-            cb: (
-              err: Error | undefined,
-              r: Row[],
-              result?: { fields?: { name: string }[] },
-            ) => void,
-          ) {
-            if (read) return cb(undefined, [], { fields: [] });
-            read = true;
-            cb(undefined, rows, {
-              fields: rows[0] ? Object.keys(rows[0]).map((n) => ({ name: n })) : [],
-            });
-          },
-          close: () => Promise.resolve(),
-        };
-      }
-      const text = sql as string;
-      if (text.startsWith('BEGIN')) begins.push(text);
-      if (text === 'ROLLBACK') rollbacks.push(text);
-      if (text.includes('transaction_timestamp'))
-        return Promise.resolve({ rows: [{ ts: 'ts', st: '1000', ro: 'on' }] });
-      return Promise.resolve({ rows: [] });
-    },
-    on: () => {},
-    removeListener: () => {},
-    release,
+  const session: SourceSession = {
+    execute: vi.fn(async ({ sql, params }) => {
+      queries.push(sql);
+      const rows = rowsFor(sql, params);
+      return {
+        columns: rows[0] ? Object.keys(rows[0]) : [],
+        rows,
+        truncated: false,
+      };
+    }),
+    check: vi.fn(),
+    probe: vi.fn(),
+    listTables: vi.fn(),
+    describeTable: vi.fn(),
   };
-  const connect = vi.fn(() => Promise.resolve(client));
-  const pool = { connect } as unknown as pg.Pool;
+  const withReadOnly = vi.fn(
+    async (
+      _sourceName: string,
+      _timeoutMs: number,
+      fn: (session: SourceSession) => Promise<unknown>,
+    ) => fn(session),
+  );
+  const adapter: SourceAdapter = {
+    kind: 'postgresql',
+    testConnection: vi.fn(),
+    withReadOnly: (sourceName, timeoutMs, fn) =>
+      withReadOnly(sourceName, timeoutMs, fn) as ReturnType<typeof fn>,
+    close: vi.fn(),
+  };
   const resolverCalls: string[] = [];
   const sources: SourceResolver = {
     get: async (id: string) => {
       resolverCalls.push(id);
-      return { pool, name };
+      return { adapter, name };
     },
   };
-  return { sources, pool, client, connect, release, queries, begins, rollbacks, resolverCalls };
+  return { sources, adapter, session, withReadOnly, queries, resolverCalls };
 }
 
 describe('rowsToOptions', () => {
@@ -199,12 +184,10 @@ describe('глобальная группировка по подключени�
       { key: 'a2', mode: 'list', columns: ['z'], rows: [{ z: 3 }] },
     ]);
     // Глобальная группировка: оба запроса a — в одной транзакции, a2 выполнился раньше b1.
-    expect(a.connect).toHaveBeenCalledTimes(1);
-    expect(a.begins).toHaveLength(1);
-    expect(a.rollbacks).toHaveLength(1);
-    expect(b.connect).toHaveBeenCalledTimes(1);
-    expect(b.begins).toHaveLength(1);
-    expect(b.rollbacks).toHaveLength(1);
+    expect(a.withReadOnly).toHaveBeenCalledTimes(1);
+    expect(b.withReadOnly).toHaveBeenCalledTimes(1);
+    expect(a.session.execute).toHaveBeenCalledTimes(2);
+    expect(b.session.execute).toHaveBeenCalledTimes(1);
     expect(a.queries).toEqual(['select 1 as x', 'select 3 as z']);
     expect(b.queries).toEqual(['select 2 as y']);
   });
@@ -231,8 +214,7 @@ describe('глобальная группировка по подключени�
     ).rejects.toMatchObject({ code: 'DATASOURCE_UNAVAILABLE' });
 
     expect(sources.get).not.toHaveBeenCalledWith('C');
-    expect(a.rollbacks).toEqual(['ROLLBACK']);
-    expect(a.release).toHaveBeenCalledTimes(1);
+    expect(a.withReadOnly).toHaveBeenCalledTimes(1);
   });
 
   it('runQueries: резолвер запрашивается один раз на уникальный источник', async () => {
@@ -286,24 +268,24 @@ describe('глобальная группировка по подключени�
     expect(out).toHaveLength(2);
     expect(out[0]).toEqual([{ value: 1, label: 'Один' }]);
     expect(out[1]).toBeUndefined();
-    expect(b.connect).not.toHaveBeenCalled();
-    expect(a.release).toHaveBeenCalledTimes(1);
+    expect(b.withReadOnly).not.toHaveBeenCalled();
+    expect(a.withReadOnly).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('только чтение: отказ до соединения (§47.2)', () => {
   const limits = { timeoutMs: 1000, maxRows: 5 };
   const fakeSources = () => {
-    const connect = vi.fn(() => Promise.reject(new Error('не должно подключаться')));
-    const pool = { connect } as unknown as pg.Pool;
+    const withReadOnly = vi.fn(() => Promise.reject(new Error('не должно подключаться')));
+    const adapter = { withReadOnly } as unknown as SourceAdapter;
     const sources: SourceResolver = {
-      get: vi.fn(async () => ({ pool, name: 'src' })),
+      get: vi.fn(async () => ({ adapter, name: 'src' })),
     };
-    return { sources, connect };
+    return { sources, withReadOnly };
   };
 
   it('runQueries: второй запрос нарушает правило — ни одного соединения', async () => {
-    const { sources, connect } = fakeSources();
+    const { sources, withReadOnly } = fakeSources();
     const e = await runQueries(
       sources,
       [
@@ -329,14 +311,14 @@ describe('только чтение: отказ до соединения (§47.
       400,
       'запрос "w": разрешены только запросы на чтение (SELECT); найдено: DROP',
     ]);
-    expect(connect).not.toHaveBeenCalled();
+    expect(withReadOnly).not.toHaveBeenCalled();
   });
 
   it('previewQuery', async () => {
-    const connect = vi.fn(() => Promise.reject(new Error('не должно подключаться')));
-    const pool = { connect } as unknown as pg.Pool;
+    const withReadOnly = vi.fn(() => Promise.reject(new Error('не должно подключаться')));
+    const adapter = { withReadOnly } as unknown as SourceAdapter;
     const e = await previewQuery(
-      pool,
+      adapter,
       'src',
       'select pg_sleep(1)',
       {},
@@ -345,11 +327,11 @@ describe('только чтение: отказ до соединения (§47.
     expect((e as AppError).message).toBe(
       'запрос "preview": разрешены только запросы на чтение (SELECT); найдено: pg_sleep',
     );
-    expect(connect).not.toHaveBeenCalled();
+    expect(withReadOnly).not.toHaveBeenCalled();
   });
 
   it('loadParamOptions', async () => {
-    const { sources, connect } = fakeSources();
+    const { sources, withReadOnly } = fakeSources();
     const def = {
       name: 'p',
       label: 'Счёт',
@@ -369,6 +351,6 @@ describe('только чтение: отказ до соединения (§47.
     expect((e as AppError).message).toBe(
       'параметр "Счёт": разрешены только запросы на чтение (SELECT); найдено: nextval',
     );
-    expect(connect).not.toHaveBeenCalled();
+    expect(withReadOnly).not.toHaveBeenCalled();
   });
 });

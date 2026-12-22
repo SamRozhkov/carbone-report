@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { checkQuery } from '../src/modules/queries/executor';
+import { withPostgresqlReadOnly } from '../src/modules/datasources/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createSourceDatabase,
@@ -242,14 +242,17 @@ describe('схема источника и проверка SQL', () => {
   });
 
   it('проверка SQL без параметров идёт расширенным протоколом', async () => {
-    const real = await t.deps.sources.get(
-      (await t.deps.db.query.templates.findFirst({ where: (x, { eq }) => eq(x.id, tpl) }))!
-        .datasourceId,
-    );
+    const raw = new pg.Pool({
+      host: admin.host,
+      port: admin.port,
+      database: admin.database,
+      user: role,
+      password: 'pw',
+    });
     const modes: unknown[] = [];
     const pool = {
       connect: async () => {
-        const client = await real.pool.connect();
+        const client = await raw.connect();
         const q = client.query.bind(client) as (...a: unknown[]) => unknown;
         (client as unknown as { query: unknown }).query = (...a: unknown[]) => {
           const c = a[0] as { text?: string; queryMode?: string };
@@ -258,9 +261,15 @@ describe('схема источника и проверка SQL', () => {
         };
         return client;
       },
-    } as unknown as Parameters<typeof checkQuery>[0];
-    const r = await checkQuery(pool, 'x', 'select id from company', 5000, 'ru');
-    expect(r).toEqual({ ok: true, columns: [{ name: 'id', type: 'integer' }] });
-    expect(modes).toEqual(['extended']);
+    } as unknown as pg.Pool;
+    try {
+      const r = await withPostgresqlReadOnly(pool, 'x', 5000, (session) =>
+        session.check({ sql: 'select id from company', locale: 'ru' }),
+      );
+      expect(r).toEqual({ ok: true, columns: [{ name: 'id', type: 'integer' }] });
+      expect(modes).toEqual(['extended']);
+    } finally {
+      await raw.end();
+    }
   });
 });

@@ -18,7 +18,7 @@ import { encryptSecret } from '../../lib/crypto';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { AUTHOR_ROLES } from '../access/permissions';
 import type { Guards } from '../auth/guards';
-import { connParamsFromRow, testConnection } from './pools';
+import { connParamsFromRow, createSourceAdapter } from './pools';
 
 export const toDatasourceDto = (r: DatasourceRow): DatasourceDto => ({
   id: r.id,
@@ -116,12 +116,22 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
 
   app.post('/api/datasources/test', { ...pre, schema: { body: DatasourceBody } }, async (req) => {
     if (!req.body.password) throw badRequest('datasource.passwordRequired');
-    return testConnection({ ...req.body, password: req.body.password }, req.locale);
+    const adapter = createSourceAdapter({ ...req.body, password: req.body.password });
+    try {
+      return await adapter.testConnection(req.locale);
+    } finally {
+      await adapter.close();
+    }
   });
 
   app.post('/api/datasources/:id/test', { ...pre, schema: { params: IdParams } }, async (req) => {
     const [row] = await deps.db.select().from(datasources).where(eq(datasources.id, req.params.id));
     if (!row) throw notFound('datasource');
-    return testConnection(connParamsFromRow(row, key), req.locale);
+    const adapter = createSourceAdapter(connParamsFromRow(row, key));
+    try {
+      return await adapter.testConnection(req.locale);
+    } finally {
+      await adapter.close();
+    }
   });
 }

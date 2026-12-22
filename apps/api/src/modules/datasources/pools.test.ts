@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { certErrorMessage, sslOptions } from './pools';
+import type { Config } from '../../config';
+import type { Db } from '../../db/client';
+import type { DatasourceRow } from '../../db/schema';
+import { encryptSecret } from '../../lib/crypto';
+import { createSourcePools } from './pools';
+import { certErrorMessage, sslOptions } from './postgresql/connection';
 
 describe('sslOptions', () => {
   it('disable → false', () => expect(sslOptions('disable', null)).toBe(false));
@@ -20,5 +25,41 @@ describe('certErrorMessage', () => {
   });
   it('прочие ошибки — как есть', () => {
     expect(certErrorMessage(new Error('connection refused'))).toBe('connection refused');
+  });
+});
+
+describe('SourcePools', () => {
+  it('возвращает PostgreSQL-адаптер, кэширует его и пересоздаёт после invalidate', async () => {
+    const encryptionKey = Buffer.alloc(32, 1);
+    const row: DatasourceRow = {
+      id: '11111111-1111-1111-1111-111111111111',
+      kind: 'postgresql',
+      name: 'Основной',
+      host: 'localhost',
+      port: 5432,
+      database: 'reports',
+      username: 'reader',
+      passwordEnc: encryptSecret('secret', encryptionKey),
+      sslMode: 'disable',
+      sslCa: null,
+      createdAt: new Date('2026-12-22T00:00:00Z'),
+    };
+    const db = {
+      select: () => ({ from: () => ({ where: async () => [row] }) }),
+    } as unknown as Db;
+    const pools = createSourcePools({
+      db,
+      config: { encryptionKey } as Config,
+    });
+
+    const first = await pools.get(row.id);
+    expect(first.name).toBe('Основной');
+    expect(first.adapter.kind).toBe('postgresql');
+    expect(await pools.get(row.id)).toBe(first);
+
+    await pools.invalidate(row.id);
+    const second = await pools.get(row.id);
+    expect(second.adapter).not.toBe(first.adapter);
+    await pools.closeAll();
   });
 });

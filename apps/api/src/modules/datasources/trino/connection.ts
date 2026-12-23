@@ -54,6 +54,9 @@ export async function testTrinoConnection(
     if (error instanceof AppError && error.code === 'SQL_ERROR') {
       return { ok: false, message: error.textIn(locale) };
     }
+    if (error instanceof AppError && error.internal === undefined) {
+      return { ok: false, message: redactTrinoSecrets(error.textIn(locale), secrets) };
+    }
     const internal = error instanceof AppError ? error.internal : error;
     const message = redactTrinoSecrets(
       internal instanceof Error ? internal.message : String(internal),

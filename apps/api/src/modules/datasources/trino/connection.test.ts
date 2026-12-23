@@ -4,6 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Trino } from '@trinodb/trino-js-client';
+import { reportTimeout } from '../../../lib/deadline';
 import type { TrinoConnection } from './connection';
 import { testTrinoConnection, trinoConnectionOptions } from './connection';
 
@@ -182,6 +183,27 @@ describe('Trino connection', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain('сертификат не прошёл проверку');
+    expect(client.close).toHaveBeenCalledOnce();
+  });
+
+  it('returns a localized timeout message when AppError has no internal cause', async () => {
+    const client = {
+      query: vi.fn().mockRejectedValue(reportTimeout()),
+      cancelUri: vi.fn(),
+      close: vi.fn(),
+    };
+    const config = {
+      host: 'trino.internal',
+      port: 8080,
+      username: 'reader',
+      catalog: 'tpch',
+      sslMode: 'disable',
+      sslCa: null,
+    } satisfies TrinoConnection;
+
+    const result = await testTrinoConnection(config, 'ru', () => client);
+
+    expect(result).toEqual({ ok: false, message: 'превышено время формирования отчёта' });
     expect(client.close).toHaveBeenCalledOnce();
   });
 

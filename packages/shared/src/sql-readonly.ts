@@ -313,7 +313,8 @@ export function checkReadOnlySql(
       }
       if (FORBIDDEN_WORDS.has(w)) return fail(w);
       if (dialect === 'trino') {
-        if (TRINO_FORBIDDEN_WORDS.has(w)) return fail(w);
+        const qualifiedIdentifier = body[k - 1]?.t === 'punct' && body[k - 1]!.v === '.';
+        if (!qualifiedIdentifier && TRINO_FORBIDDEN_WORDS.has(w)) return fail(w);
         if (w === 'WITH' && isWord(body[k + 1], 'SESSION')) return fail('WITH SESSION');
       }
       if (dialect === 'mssql') {

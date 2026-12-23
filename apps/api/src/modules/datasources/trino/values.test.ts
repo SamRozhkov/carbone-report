@@ -10,7 +10,7 @@ const named = (fields: Array<[string, TrinoTypeSignature]>): TrinoTypeSignature 
   rawType: 'row',
   arguments: fields.map(([name, typeSignature]) => ({
     kind: 'NAMED_TYPE',
-    value: { name, typeSignature },
+    value: { fieldName: { name }, typeSignature },
   })),
 });
 

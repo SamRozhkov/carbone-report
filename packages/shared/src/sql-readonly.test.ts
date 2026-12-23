@@ -207,6 +207,7 @@ describe('checkReadOnlySql: Trino', () => {
     '(SELECT 1) UNION ALL (SELECT 2)',
     "SELECT 'CALL EXECUTE DELETE WITH SESSION' AS value",
     'SELECT session, query, raw_query FROM tpch.tiny.nation',
+    'SELECT nation.comment, nation.regionkey FROM tpch.tiny.nation AS nation',
     'SELECT * FROM TABLE(lower_case(1))',
     "SELECT * FROM TABLE(tpch.system.`quer``y`('SELECT 1'))",
   ])('разрешает чтение Trino: %s', (sql) => {

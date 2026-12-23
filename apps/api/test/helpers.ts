@@ -98,6 +98,15 @@ export interface SourceConn {
   password: string;
 }
 
+export function trinoPayload(name = 'trino-main') {
+  return {
+    kind: 'trino' as const,
+    name,
+    ...inject('trino'),
+    sslMode: 'disable' as const,
+  };
+}
+
 export async function createMssqlDatabase(): Promise<SourceConn> {
   const source = inject('mssql');
   const database = `t_${randomUUID().replaceAll('-', '')}`;

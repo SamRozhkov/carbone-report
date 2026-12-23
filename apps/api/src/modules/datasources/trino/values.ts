@@ -56,10 +56,11 @@ function rowFields(signature: TrinoTypeSignature | undefined) {
     }
     const field =
       entry.kind === 'NAMED_TYPE'
-        ? (entry.value as { name?: unknown; typeSignature?: TrinoTypeSignature } | undefined)
+        ? (entry.value as
+            { fieldName?: { name?: unknown }; typeSignature?: TrinoTypeSignature } | undefined)
         : undefined;
     return {
-      name: typeof field?.name === 'string' ? field.name : undefined,
+      name: typeof field?.fieldName?.name === 'string' ? field.fieldName.name : undefined,
       signature: field?.typeSignature,
     };
   });

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { templateParams, templateQueries, templates } from '../src/db/schema';
 import type { CarboneRenderer } from '../src/deps';
 import { makePdf, pageTexts } from '../src/modules/pdf/test-pdf';
+import { fakeLlm } from './fake-llm';
 import {
   createMssqlDatabase,
   createSourceDatabase,
@@ -14,6 +15,7 @@ import {
   createTestApp,
   loginAs,
   multipart,
+  trinoPayload,
   type SourceConn,
   type TestApp,
 } from './helpers';
@@ -26,6 +28,7 @@ let mssqlPool: sql.ConnectionPool;
 let ds1: string;
 let ds2: string;
 let ds3: string;
+let ds4: string;
 
 const carbone: CarboneRenderer = {
   async render(_tpl, data) {
@@ -53,13 +56,13 @@ function sourceConn(connectionUri: string): SourceConn {
 async function createDatasource(
   name: string,
   source: SourceConn,
-  kind: 'postgresql' | 'mssql' = 'postgresql',
+  kind: 'postgresql' | 'mssql' | 'trino' = 'postgresql',
 ): Promise<string> {
   const r = await t.app.inject({
     method: 'POST',
     url: '/api/datasources',
     headers: { cookie: admin },
-    payload: { kind, name, ...source, sslMode: 'disable' },
+    payload: kind === 'trino' ? trinoPayload(name) : { kind, name, ...source, sslMode: 'disable' },
   });
   expect(r.statusCode, r.body).toBe(201);
   return r.json().id as string;
@@ -107,6 +110,7 @@ beforeAll(async () => {
   ds1 = await createDatasource('pg1', src1);
   ds2 = await createDatasource('pg2', sourceConn(pg2.getConnectionUri()));
   ds3 = await createDatasource('mssql', mssql, 'mssql');
+  ds4 = await createDatasource('trino', mssql, 'trino');
 });
 
 afterAll(async () => {
@@ -157,7 +161,7 @@ describe('несколько подключений данных на шабло
     expect(text).toContain('FROM_PG2');
   });
 
-  it('один отчёт PostgreSQL + MSSQL + PostgreSQL сохраняет значения и порядок запросов', async () => {
+  it('один отчёт PostgreSQL + MSSQL + Trino сохраняет значения и порядок запросов', async () => {
     const id = await createTemplate(t, admin, ds1, {
       queries: [
         {
@@ -175,8 +179,8 @@ describe('несколько подключений данных на шабло
         {
           key: 'q3',
           mode: 'single',
-          sql: 'select value from report_values',
-          datasourceId: ds2,
+          sql: "SELECT 'FROM_TRINO' AS value",
+          datasourceId: ds4,
         },
       ],
     });
@@ -193,7 +197,9 @@ describe('несколько подключений данных на шабло
       headers: { cookie: admin },
     });
     expect(file.statusCode, file.body).toBe(200);
-    expect((await pageTexts(file.rawPayload)).join('\n')).toContain('FROM_PG1 FROM_MSSQL FROM_PG2');
+    expect((await pageTexts(file.rawPayload)).join('\n')).toContain(
+      'FROM_PG1 FROM_MSSQL FROM_TRINO',
+    );
   });
 
   it('ошибка промежуточной MSSQL-группы останавливает следующую PostgreSQL-группу', async () => {
@@ -219,6 +225,85 @@ describe('несколько подключений данных на шабло
     expect(response.json().error.code).toBe('SQL_ERROR');
     expect(response.body).toMatch(/divide by zero/i);
     expect(response.body).not.toContain('LATE_GROUP_RAN');
+  });
+
+  it('mixed AI prompt различает PostgreSQL, MSSQL и Trino на одном xlsx', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/templates',
+      headers: { cookie: admin },
+      payload: { name: 'Mixed Trino sheet', datasourceId: ds1, blank: 'xlsx' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    const queries = [
+      { key: 'q_pg', mode: 'single', sql: 'SELECT 1 AS value', datasourceId: ds1 },
+      { key: 'q_ms', mode: 'single', sql: 'SELECT 2 AS value', datasourceId: ds3 },
+      {
+        key: 'q_trino',
+        mode: 'single',
+        sql: "SELECT 'FROM_TRINO' AS value",
+        datasourceId: ds4,
+      },
+    ] as const;
+    const sent: string[] = [];
+    const llm = await fakeLlm((body) => {
+      sent.push(JSON.stringify(body));
+      return { message: { content: 'Готово' } };
+    });
+    const originalAutomation = t.deps.documentAutomation;
+    t.deps.documentAutomation = async () => true;
+    try {
+      const enabled = await t.app.inject({
+        method: 'PUT',
+        url: '/api/admin/assistant',
+        headers: { cookie: admin },
+        payload: {
+          enabled: true,
+          baseUrl: llm.url,
+          model: 'm',
+          apiKey: 'k',
+          extraInstructions: '',
+        },
+      });
+      expect(enabled.statusCode, enabled.body).toBe(204);
+      const response = await t.app.inject({
+        method: 'POST',
+        url: '/api/assistant/chat',
+        headers: { cookie: admin },
+        payload: {
+          messages: [{ role: 'user', content: 'Проверь dialect' }],
+          page: {
+            path: `/admin/templates/${id}`,
+            templateId: id,
+            editor: {
+              datasourceId: ds1,
+              queries,
+              params: [],
+              documentAutomation: true,
+              sheet: {
+                name: 'Лист1',
+                cells: [{ ref: 'A1', text: 'Смешанный реестр' }],
+                usedRange: 'A1',
+                active: 'A1',
+                truncated: false,
+              },
+            },
+          },
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const prompt = sent.join('\n');
+      expect(prompt).toContain('q_pg = PostgreSQL');
+      expect(prompt).toContain('q_ms = Transact-SQL');
+      expect(prompt).toContain('q_trino = Trino SQL');
+      expect(prompt).toContain('array_agg(CAST(ROW(');
+      expect(prompt).toContain('json_agg for PostgreSQL, FOR JSON PATH for MSSQL');
+      expect(prompt).toContain('= any(:name) by default');
+    } finally {
+      t.deps.documentAutomation = originalAutomation;
+      await llm.close();
+    }
   });
 
   it('SQL-список параметра на другом подключении со ссылкой на родителя', async () => {

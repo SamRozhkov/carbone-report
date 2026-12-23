@@ -171,11 +171,11 @@ describe('Trino read-only transaction lifecycle', () => {
       'ROLLBACK',
     ]);
     expect(posts.map((request) => request.headers['x-trino-transaction-id'])).toEqual([
-      undefined,
+      'NONE',
       'tx-1',
       'tx-1',
       'tx-1',
-      undefined,
+      'NONE',
       'tx-2',
     ]);
     const controlPages = server.requests.filter((request) => request.method === 'GET');
@@ -452,11 +452,17 @@ describe('Trino execute and draft session', () => {
                 arguments: [
                   {
                     kind: 'NAMED_TYPE',
-                    value: { name: 'id', typeSignature: { rawType: 'varchar', arguments: [] } },
+                    value: {
+                      fieldName: { name: 'id' },
+                      typeSignature: { rawType: 'varchar', arguments: [] },
+                    },
                   },
                   {
                     kind: 'NAMED_TYPE',
-                    value: { name: 'n', typeSignature: { rawType: 'integer', arguments: [] } },
+                    value: {
+                      fieldName: { name: 'n' },
+                      typeSignature: { rawType: 'integer', arguments: [] },
+                    },
                   },
                 ],
               },

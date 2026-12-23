@@ -280,7 +280,11 @@ export async function withTrinoReadOnly<T>(
   try {
     await runTrinoStatement(
       client,
-      { query: TRINO_START_TRANSACTION, user: connection.username },
+      {
+        query: TRINO_START_TRANSACTION,
+        user: connection.username,
+        extraHeaders: { 'X-Trino-Transaction-Id': 'NONE' },
+      },
       { timeoutMs, sourceName, secrets, what: text('sql.check') },
     );
     return await fn(createTrinoSession(client, connection, sourceName, timeoutMs));

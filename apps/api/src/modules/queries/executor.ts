@@ -4,6 +4,7 @@ import {
   type ParamValue,
   type RunQueryResult,
   type SelectOptionValue,
+  type SqlDialect,
   type TemplateParam,
   type TemplateQuery,
 } from '@carbone-reports/shared';
@@ -43,8 +44,8 @@ export function groupBySource<T extends { datasourceId: string }>(
 const queryWhat = (key: string) => text('sql.query', { key });
 
 /** Статическая проверка «только чтение» (§47.1) — до соединения с источником. */
-function assertReadOnly(what: Msg, sql: string): void {
-  const r = checkReadOnlySql(sql, 'generic');
+function assertReadOnly(what: Msg, sql: string, dialect: SqlDialect = 'generic'): void {
+  const r = checkReadOnlySql(sql, dialect);
   if (!r.ok)
     throw new AppError('SQL_ERROR', 400, {
       key: 'sql.notReadOnly',
@@ -67,6 +68,7 @@ export async function runQueries(
   );
   for (const group of groups) {
     const { adapter, name } = await sources.get(group.datasourceId);
+    for (const { q } of group.items) assertReadOnly(queryWhat(q.key), q.sql, adapter.kind);
     await adapter.withReadOnly(name, limits.timeoutMs, async (session) => {
       for (const { q, index } of group.items) {
         const limit = q.mode === 'single' ? 1 : limits.maxRows;
@@ -98,7 +100,7 @@ export async function previewQuery(
   params: Record<string, ParamValue>,
   limits: QueryLimits & { previewRows: number },
 ): Promise<RunQueryResult> {
-  assertReadOnly(queryWhat('preview'), sql);
+  assertReadOnly(queryWhat('preview'), sql, adapter.kind);
   return adapter.withReadOnly(sourceName, limits.timeoutMs, async (session) => {
     const r = await session.execute({
       what: queryWhat('preview'),
@@ -158,6 +160,9 @@ export async function loadParamOptions(
   const groups = groupBySource(items.map((item, index) => ({ ...item, index })));
   for (const group of groups) {
     const { adapter, name } = await sources.get(group.datasourceId);
+    for (const { def } of group.items) {
+      assertReadOnly(text('sql.param', { label: def.label }), def.sql!, adapter.kind);
+    }
     let stopped = false;
     await adapter.withReadOnly(name, limits.timeoutMs, async (session) => {
       for (const { def, params, index } of group.items) {

@@ -525,7 +525,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       '合计、小计和编号也可以在模板中完成——参见“合计与编号”一节。带小计的分组也可以在模板中构建（`:set` + `aggSum`）。模板无法处理的情况才需要 SQL：带“或”条件的筛选和降序排序；数据量很大（数万行）时，带方括号筛选的合计在 SQL 中计算更快。',
       'PostgreSQL 的数字（`numeric`、`bigint`）在数据中是数字，`date` 是 YYYY-MM-DD 格式的字符串，`json` 是对象和数组。',
-      '管理员在创建数据源时选择类型：PostgreSQL（端口 5432）、Microsoft SQL Server（端口 1433，使用 SQL Server 用户名和密码进行身份验证）或 Trino（端口 8080，目录，可选架构和密码）。三者都支持相同的 SSL/TLS 模式。多值参数在 PostgreSQL 中写作 `= any(:param)`，在 Microsoft SQL Server 和 Trino 中写作 `IN (:param)`。编辑 Trino 时，密码留空会保留当前密码；单独的复选框用于明确删除密码。',
+      '管理员在创建数据源时选择类型：PostgreSQL（端口 5432）、Microsoft SQL Server（端口 1433，使用 SQL Server 用户名和密码进行身份验证）或 Trino（端口 8080，目录，可选模式和密码）。三者都支持相同的 SSL/TLS 模式。多值参数在 PostgreSQL 中写作 `= any(:param)`，在 Microsoft SQL Server 和 Trino 中写作 `IN (:param)`。编辑 Trino 时，密码留空会保留当前密码；单独的复选框用于明确删除密码。',
     ],
     examples: [
       {

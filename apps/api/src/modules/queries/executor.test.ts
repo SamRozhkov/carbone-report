@@ -17,6 +17,7 @@ type Row = Record<string, unknown>;
 function fakeSource(
   rowsFor: (sql: string, params: Record<string, ParamValue>) => Row[],
   name = 'src',
+  kind: SourceAdapter['kind'] = 'postgresql',
 ) {
   const queries: string[] = [];
   const session: SourceSession = {
@@ -42,7 +43,7 @@ function fakeSource(
     ) => fn(session),
   );
   const adapter: SourceAdapter = {
-    kind: 'postgresql',
+    kind,
     testConnection: vi.fn(),
     withReadOnly: (sourceName, timeoutMs, fn) =>
       withReadOnly(sourceName, timeoutMs, fn) as ReturnType<typeof fn>,
@@ -279,7 +280,7 @@ describe('source-neutral preflight перед конкретным адапте�
   const sql = 'SELECT [INSERT] AS value FROM (SELECT 7 AS [INSERT]) AS [table]';
 
   it('runQueries пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
-    const source = fakeSource(() => [{ value: 7 }]);
+    const source = fakeSource(() => [{ value: 7 }], 'src', 'mssql');
     await expect(
       runQueries(
         source.sources,
@@ -292,7 +293,7 @@ describe('source-neutral preflight перед конкретным адапте�
   });
 
   it('previewQuery пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
-    const source = fakeSource(() => [{ value: 7 }]);
+    const source = fakeSource(() => [{ value: 7 }], 'src', 'mssql');
     await expect(
       previewQuery(source.adapter, 'src', sql, {}, { ...limits, previewRows: 3 }),
     ).resolves.toEqual({ columns: ['value'], rows: [{ value: 7 }], truncated: false });
@@ -300,7 +301,7 @@ describe('source-neutral preflight перед конкретным адапте�
   });
 
   it('loadParamOptions пропускает bracketed T-SQL до MSSQL adapter guard', async () => {
-    const source = fakeSource(() => [{ value: 7 }]);
+    const source = fakeSource(() => [{ value: 7 }], 'src', 'mssql');
     const def: TemplateParam = {
       name: 'p',
       label: 'Параметр',

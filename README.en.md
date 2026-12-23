@@ -33,6 +33,8 @@ cp .env.example .env   # fill in the secrets
 cd apps/api && node --env-file=../../.env --import tsx src/server.ts
 ```
 
+For Trino, the API uses the official `@trinodb/trino-js-client` at exactly version `1.0.0` with a pinned pnpm patch from `patches/`. It adds only the transport capabilities needed for transactions, cancellation, exact JSON decoding and connection cleanup. When upgrading the client, regenerate and review the patch; developer instructions are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Running in Docker
 
 You need Docker with Compose v2.24+. The first start downloads the OnlyOffice image (several GB).
@@ -151,6 +153,8 @@ Add `BACKUP_AGENT_TOKEN` to `.env` before updating to the version with backup ma
 Before updating, make a [manual backup](#backups) (the “Create backup” button in the admin UI or `docker compose run --rm backup now`): migrations run when the API starts, and migration 0002 drops the `ssl` column, so a rollback is possible only by restoring from a copy. After this update every user has to sign in again once.
 
 Migration `0020_datasource_kind` is applied automatically when the API starts: it adds the data source type `kind` (`postgresql` or `mssql`), and existing connections keep the `postgresql` type. No additional action or new environment variables are required.
+
+Migration `0021_trino_datasource` is also applied automatically when the API starts. It adds the `trino` type and the `catalog`/`schema` fields, and allows Trino connections without a database or password. Existing PostgreSQL and MSSQL connections are preserved unchanged; no new environment variables or administrator action are required.
 
 In production the session cookie is marked `Secure` (with `COOKIE_SECURE=true` it is called `__Host-session`), so the interface works only over HTTPS.
 
@@ -527,7 +531,7 @@ The options of a parameter of the “SQL list” type (`query`) are taken by a q
 
 - **Columns.** The query returns `value` (the parameter value) and `label` (the caption in the list). Without a `value` column the value is the first column other than `label`. Without a `label` column the caption is the first column other than the value column, and if there is none, the value itself. Duplicate values are removed. A date arrives as `YYYY-MM-DD`, a timestamp as an ISO string.
 - **Dependency.** A reference `:name` to another parameter makes the list dependent. For example, `select id as value, number as label from invoices where company_id = :companyId`. The parent and the dependent list can use different connections: the parent value is resolved first and passed to the dependent list's SQL as a bind parameter. While the required parent is not selected, the field is inactive. After the parent changes, a value that is no longer available is reset.
-- **Multiple selection.** In the report form there is a “Select all” checkbox above the list (it selects the whole list, not only what the search found; the next click is “Clear all”). The value is passed as an array. In PostgreSQL use `= any(:param)`, for example `where id = any(:ids)`; the `=` sign is required. In Microsoft SQL Server use `IN (:param)`, for example `where id IN (:ids)`. This also applies to dependent lists: if “Company” has multiple selection enabled, “Invoice” is written as `where company_id = any(:companyId)` in PostgreSQL and `where company_id IN (:companyId)` in MSSQL. Every array item is passed as a separate bind parameter; an empty array produces no matches. The parameter editor suggests the comparison form for the selected source dialect.
+- **Multiple selection.** In the report form there is a “Select all” checkbox above the list (it selects the whole list, not only what the search found; the next click is “Clear all”). The value is passed as an array. In PostgreSQL use `= any(:param)`, for example `where id = any(:ids)`; the `=` sign is required. In Microsoft SQL Server and Trino use `IN (:param)`, for example `where id IN (:ids)`. This also applies to dependent lists: if “Company” has multiple selection enabled, “Invoice” is written as `where company_id = any(:companyId)` in PostgreSQL and `where company_id IN (:companyId)` in MSSQL and Trino. Every array item is passed as a separate parameter value; an empty array produces no matches. The parameter editor suggests the comparison form for the selected source dialect.
 - **Limit.** At most 1000 options. If the query returned more, it is an error: refine the query.
 - **Strict check.** When a report is generated, the server recalculates the options with the selected parent values again. A value that is not in the list is rejected with an error at the field.
 
@@ -559,7 +563,7 @@ A known limitation: if someone manually creates a template with the same name du
 
 On the “Data” tab, every query has its own “Data source”. It is used when generating a report, for the “Run” button in the SQL preview, and when building charts. A new query gets the “Default data source” from the template settings; changing this setting does not rewrite the connections of existing queries and SQL list parameters.
 
-Queries from one run against each source execute in its own `REPEATABLE READ` transaction; PostgreSQL additionally uses `READ ONLY`. The MSSQL isolation limitations are described in [“Data source security”](#data-source-security). There is no cross-database transaction.
+Queries from one run against PostgreSQL and MSSQL execute in their source's `REPEATABLE READ` transaction; PostgreSQL additionally uses `READ ONLY`. A group of Trino queries executes in a separate `READ COMMITTED, READ ONLY` transaction. The MSSQL and Trino isolation limitations are described in [“Data source security”](#data-source-security). There is no cross-database transaction.
 
 The template document is edited by one person. Others who open the “Document” tab see it view-only — with the editor's changes live — and the line “View only — <login> has been editing since <time>”. The lock is extended while the tab is open and is released as soon as you close the tab or leave the template page; only if the tab closed abnormally (a browser crash, a lost connection) does the lock expire after about a minute. The “Take over editing” button (with confirmation) transfers editing to you; the previous editor will see the message “<login> took over editing”. “Expand” opens the editor full screen, “Collapse” returns it.
 
@@ -734,7 +738,11 @@ Since 2.11.0 a signature under GOST R 34.10-2012 through the CryptoPro CAdES Bro
 
 ## Data source security
 
-An administrator creates PostgreSQL and Microsoft SQL Server connections under “Administration” → “Data sources”. For MSSQL, specify the host, port (`1433` by default), database, login and password for SQL Server authentication. Windows Integrated Authentication, Microsoft Entra ID and Kerberos are not supported.
+An administrator creates PostgreSQL, Microsoft SQL Server and Trino connections under “Administration” → “Data sources”. For MSSQL, specify the host, port (`1433` by default), database, login and password for SQL Server authentication. Windows Integrated Authentication, Microsoft Entra ID and Kerberos are not supported.
+
+Use Trino 440 or newer. Specify the coordinator host without a scheme or path, the port (`8080` by default), the required catalog, and an optional schema and password; the username is required. Without a password, no Authorization header is sent; with a password, HTTP Basic authentication is used. When editing, a blank password field keeps the current password, a non-empty value replaces it, and the separate “Delete saved password” checkbox removes the password and disables Basic authentication. In the API, these actions map to `password: undefined` (keep), a non-empty string (replace), and `password: null` (remove); an empty string is not an implicit removal signal. Changing the data source type keeps an already entered password until it is explicitly replaced or removed.
+
+Trino supports only passwordless access and Basic authentication. OAuth/OIDC token flow, Kerberos, client certificates and proxy configuration are not supported. The direct JSON protocol is used without the spooling protocol.
 
 Template queries and queries for parameter value lists may only read data. When saving,
 importing templates from an archive and before execution, a query is checked. For PostgreSQL:
@@ -749,6 +757,16 @@ importing templates from an archive and before execution, a query is checked. Fo
 Put a PostgreSQL column named like `update` or `into` in double quotes: `select "update" from t`.
 
 MSSQL allows one read-only Transact-SQL statement; identifiers can be enclosed in square brackets (`[name]`). The check rejects DDL/DML, multiple statements, locks, `EXEC`/`EXECUTE`, `WAITFOR`, `SET`, `DBCC`, external access through `OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`, `BULK`, extended procedures `xp_*` and other dangerous constructs. One-part names and `schema.table` in the current database are allowed; three-part cross-database and four-part linked-server references are rejected. Table hints `UPDLOCK`, `XLOCK`, `HOLDLOCK`, `NOLOCK`/`READUNCOMMITTED` and `READPAST` are also rejected because they change locking or isolation.
+
+Trino allows one `SELECT`, `WITH`, `VALUES` or `TABLE` statement. The check rejects DDL/DML, multiple statements, transaction and session control, `CALL`, user-written `EXECUTE`, `WITH SESSION`, and connector pass-through `query`/`raw_query` functions, including qualified names. Reads using the full `catalog.schema.table` name are allowed.
+
+Named `:name` parameters in Trino are compiled to `EXECUTE IMMEDIATE … USING`, which requires version 440+. For example:
+
+```sql
+EXECUTE IMMEDIATE 'SELECT ... WHERE id = ?' USING 42
+```
+
+Values are encoded as escaped SQL expressions, not as wire bind parameters. A repeated `:name` repeats its expression in `USING`, an array for `IN (:ids)` expands into separate values, and an empty array produces no matches. Objects, missing values, `NaN` and `Infinity` are rejected. User-written `EXECUTE` remains forbidden: only the internal compiler creates this statement after the original SQL passes the read-only check.
 
 The check does not replace database permissions. Connect each source under a separate account with only the required read permissions. For PostgreSQL:
 
@@ -771,15 +789,21 @@ ALTER ROLE db_datareader ADD MEMBER reports_reader;
 
 The `db_datareader` role grants read access to all user tables in the database; you can grant `SELECT` only on the required objects instead. Do not grant the account `db_datawriter`, `db_ddladmin`, `db_owner` or other write and administrative permissions.
 
+For Trino, create a separate user with only the required read privileges in the configured catalogs and schemas. The rules depend on the Trino access-control system and connector. Do not use an administrative account: server-side `READ ONLY` and the static check supplement, but do not replace, write denial through account privileges.
+
 PostgreSQL queries additionally execute in a `READ ONLY` transaction with `statement_timeout`. A group of MSSQL queries executes in a `REPEATABLE READ` transaction with a rollback after completion. This isolation level does not create a snapshot and can hold locks until the group finishes; it does not replace write denial through account permissions.
 
-SSL/TLS for a PostgreSQL or MSSQL source is set by one of three modes:
+A group of Trino queries starts with `START TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY`; all its statements run sequentially with the transaction id, and at the end the API performs a bounded `ROLLBACK` and closes the client. If the catalog or connector does not support such an explicit transaction, the query fails: there is no retry without a transaction or with another isolation level. `READ COMMITTED` provides no snapshot guarantees, and `READ ONLY` does not guarantee the same native enforcement across all connectors; a Trino user with read-only privileges is therefore required. There are no distributed transactions or cross-source JOINs.
+
+SSL/TLS for a PostgreSQL, MSSQL or Trino source is set by one of three modes:
 
 - “No SSL” (`disable`);
 - “SSL without verification of the certificate” (`require`): the traffic is encrypted, but there is no protection against server spoofing,
   so use this mode only in an internal network;
 - “SSL with verification of the certificate” (`verify`): the server certificate is verified. For a self-signed
   or internal certificate, specify your own CA in PEM format (`sslCa`).
+
+For Trino, `disable` means HTTP, while `require` and `verify` mean HTTPS. In `verify` mode without a custom `sslCa`, the system root certificates are used.
 
 In the API the `sslMode` field is required.
 

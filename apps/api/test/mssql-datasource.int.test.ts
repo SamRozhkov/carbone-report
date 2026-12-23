@@ -987,7 +987,7 @@ describe('реальный SQL Server 2022 через API', () => {
       expect(prompt).toContain(`${pgDatasourceId} = PostgreSQL`);
       expect(prompt).toContain(`${datasourceId} = Transact-SQL`);
       expect(prompt).toContain(
-        'json_agg for PostgreSQL or FOR JSON PATH for MSSQL, according to the selected query datasource',
+        'json_agg for PostgreSQL, FOR JSON PATH for MSSQL, or array_agg(CAST(ROW(...) AS ROW(named fields))) for Trino, according to the selected query datasource',
       );
     } finally {
       t.deps.documentAutomation = originalAutomation;

@@ -99,7 +99,7 @@ beforeAll(async () => {
     INSERT INTO report_values VALUES (N'FROM_MSSQL');
   `);
 
-  t = await createTestApp({ carbone });
+  t = await createTestApp({ carbone }, { queryTimeoutMs: 5000 });
   admin = (await loginAs(t, 'admin')).cookie;
   const src1 = await createSourceDatabase(`
     create table report_values(value text);

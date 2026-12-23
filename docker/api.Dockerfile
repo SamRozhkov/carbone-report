@@ -11,8 +11,8 @@ RUN pnpm config set store-dir /pnpm/store
 FROM base AS dev
 WORKDIR /repo
 # qpdf — шифрование PDF: пароль и запреты (§37.2).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends qpdf \
+RUN apt-get -o Acquire::Retries=5 update \
+ && apt-get -o Acquire::Retries=5 install -y --no-install-recommends qpdf \
  && rm -rf /var/lib/apt/lists/*
 EXPOSE 3000
 CMD ["sh", "-c", "pnpm install --frozen-lockfile --filter @carbone-reports/api... && pnpm --filter @carbone-reports/api dev"]
@@ -42,8 +42,8 @@ FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05
 ENV NODE_ENV=production
 WORKDIR /app
 # qpdf — шифрование PDF: пароль и запреты (§37.2).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends qpdf \
+RUN apt-get -o Acquire::Retries=5 update \
+ && apt-get -o Acquire::Retries=5 install -y --no-install-recommends qpdf \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build --chown=node:node /out ./
 RUN mkdir -p /data && chown node:node /data

@@ -77,6 +77,10 @@ describe.each(MODULES)('содержание справки: %s', (locale, { HEL
     expect(totals).toContain('Trino');
     expect(totals).toContain('8080');
     expect(totals).toContain('IN (:param)');
+    if (locale === 'zh-CN') {
+      expect(totals).toContain('可选模式');
+      expect(totals).not.toContain('可选架构');
+    }
   });
 
   it('раздел «Электронная подпись» идёт после PDF и называет место под штамп и страницу подписи', () => {

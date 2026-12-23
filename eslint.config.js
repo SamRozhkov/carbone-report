@@ -7,6 +7,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/node_modules/**',
       '**/drizzle/**',
+      '.superpowers/**',
       'e2e/report/**',
       'e2e/test-results/**',
       'docs/**',

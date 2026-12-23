@@ -224,6 +224,19 @@ describe('systemPrompt', () => {
     expect(s).toContain(`read-only ${dialect}`);
   });
 
+  it('Trino использует Trino SQL и IN (:name) для множественных параметров', () => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: { templateName: 'Счёт', datasourceKind: 'trino' },
+    });
+    expect(s).toContain('read-only Trino SQL');
+    expect(s).toContain('For multiple values use IN (:name) by default');
+    expect(s).not.toContain('= any(:name)');
+  });
+
   it('смешанные источники получают dialect по datasourceId и query key', () => {
     const s = systemPrompt({
       locale: 'ru',
@@ -242,6 +255,51 @@ describe('systemPrompt', () => {
     });
     expect(s).toContain('Datasource dialects by datasourceId: pg = PostgreSQL; ms = Transact-SQL');
     expect(s).toContain('Query dialects by key: pg_rows = PostgreSQL; ms_rows = Transact-SQL');
+  });
+
+  it('mixed PostgreSQL/MSSQL/Trino sheet сохраняет SQL конкретного query', () => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: {
+        templateName: 'Смешанный',
+        datasourceKind: 'postgresql',
+        datasourceKinds: { pg: 'postgresql', ms: 'mssql', tr: 'trino' },
+        queryDialects: [
+          { key: 'pg_rows', datasourceKind: 'postgresql' },
+          { key: 'ms_rows', datasourceKind: 'mssql' },
+          { key: 'trino_rows', datasourceKind: 'trino' },
+        ],
+        sheet: true,
+      },
+    });
+    expect(s).toContain(
+      'pg = PostgreSQL; ms = Transact-SQL for Microsoft SQL Server; tr = Trino SQL',
+    );
+    expect(s).toContain(
+      'Query dialects by key: pg_rows = PostgreSQL; ms_rows = Transact-SQL for Microsoft SQL Server; trino_rows = Trino SQL',
+    );
+    expect(s).toContain('Query "ms_rows" uses Transact-SQL for Microsoft SQL Server');
+    expect(s).toContain('FOR JSON PATH');
+    expect(s).toContain('Query "trino_rows" uses Trino SQL');
+    expect(s).toContain('array_agg(CAST(ROW(...) AS ROW(named fields)))');
+  });
+
+  it('Trino sheet использует named ROW в array_agg без PostgreSQL/MSSQL JSON SQL', () => {
+    const s = systemPrompt({
+      locale: 'ru',
+      today: 'x',
+      extra: '',
+      page: { path: '/admin/templates/t1' },
+      author: { templateName: 'Реестр', datasourceKind: 'trino', sheet: true },
+    });
+    expect(s).toContain('array_agg(CAST(ROW(date, amount) AS ROW(date date, sum decimal))');
+    expect(s).toContain('Trino SQL');
+    expect(s).not.toContain('json_agg');
+    expect(s).not.toContain('json_build_object');
+    expect(s).not.toContain('FOR JSON PATH');
   });
 
   it('MSSQL sheet использует FOR JSON PATH без PostgreSQL json_agg/json_build_object', () => {

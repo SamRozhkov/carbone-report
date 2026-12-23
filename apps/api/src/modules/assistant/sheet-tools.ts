@@ -45,6 +45,8 @@ import type { AgentTools, ToolContext, ToolOutcome } from './tools';
 const NOT_OPEN = 'spreadsheet is not open — ask the author to open the Document tab';
 const NESTED_HINT =
   "build the nested rows in SQL with json_agg(json_build_object(...)), e.g. select contractor, json_agg(json_build_object('date', date, 'sum', amount) order by date) as rows from … group by contractor (amount is a plain row value; no aggregate or OVER inside json_agg — compute a sum or count in a subquery or CTE first), and propose that query first";
+const TRINO_NESTED_HINT =
+  'build the nested rows in SQL with array_agg(CAST(ROW(...) AS ROW(named fields))), naming every field in the ROW type, and propose that query first';
 
 const LIMITS = { header: 20, columns: 20, group: 5, items: 100, width: 50 } as const;
 const SHEET_AGGS = [
@@ -83,10 +85,19 @@ type SheetDialect = DatasourceKind | 'mixed';
 
 const nestedSql = (dialect: SheetDialect) =>
   dialect === 'mixed'
-    ? 'json_agg for PostgreSQL or FOR JSON PATH for MSSQL, according to the selected query datasource'
+    ? 'json_agg for PostgreSQL, FOR JSON PATH for MSSQL, or array_agg(CAST(ROW(...) AS ROW(named fields))) for Trino, according to the selected query datasource'
     : dialect === 'mssql'
       ? 'FOR JSON PATH'
-      : 'json_agg';
+      : dialect === 'trino'
+        ? 'array_agg(CAST(ROW(...) AS ROW(named fields)))'
+        : 'json_agg';
+
+const nestedHint = (dialect: SheetDialect) =>
+  dialect === 'trino'
+    ? TRINO_NESTED_HINT
+    : dialect === 'mixed'
+      ? `build the nested rows with ${nestedSql(dialect)}, and propose that query first`
+      : NESTED_HINT;
 
 const sheetSpecs = (datasourceKind: SheetDialect): ToolSpec[] => [
   {
@@ -436,10 +447,11 @@ async function nestedKnown(
   key: string,
   rows: string,
   names: string[],
+  hint: string,
 ): Promise<{ known: QueryProbeColumn[] | null } | { error: string }> {
   const nested = await nestedColumns(c, key, rows);
   if (nested.sampled && nested.columns === null)
-    return { error: `"${rows}" of "${key}" is not a nested array of rows; ${NESTED_HINT}` };
+    return { error: `"${rows}" of "${key}" is not a nested array of rows; ${hint}` };
   // Пустой массив в пробной строке — колонки неизвестны, как без строк.
   const known = nested.sampled && nested.columns?.length ? nested.columns : null;
   if (known) {
@@ -516,6 +528,10 @@ export function createSheetTools(
   },
 ): AgentTools {
   const { templateId, templateName, checkPaths } = ctx;
+  const dialect = ctx.datasourceKind ?? 'postgresql';
+  const hint = nestedHint(dialect);
+  const errorNestedSql =
+    dialect === 'trino' || dialect === 'mixed' ? nestedSql(dialect) : 'json_agg';
   const TOOL = 'propose_sheet';
 
   /** Простая таблица: колонки и типы — из проверки SQL. */
@@ -560,6 +576,7 @@ export function createSheetTools(
       t.key,
       rows,
       t.columns.map((x) => x.column),
+      hint,
     );
     if ('error' in nested) return nested;
     const { known } = nested;
@@ -614,7 +631,7 @@ export function createSheetTools(
 
     if (!rows) {
       if (group.length)
-        return fail('table.group needs table.rows: the column of nested rows (json_agg)');
+        return fail(`table.group needs table.rows: the column of nested rows (${errorNestedSql})`);
       if (t.subtotal?.length)
         return fail(
           'table.subtotal needs a table with subtotals: set group and rows (the column of nested rows); for a simple table use total',
@@ -769,14 +786,16 @@ export function createSheetTools(
       if (!group.length) return fail('grouped.group: at least one group column must be set');
       const nestedName = g.rows.trim();
       if (!nestedName)
-        return fail('grouped.rows: the query column holding the nested array of rows (json_agg)');
+        return fail(
+          `grouped.rows: the query column holding the nested array of rows (${errorNestedSql})`,
+        );
       const error = await listQueryError(c, REPLACE, t.key, [...group, nestedName]);
       if (error) return fail(error);
       if (group.includes(nestedName))
         return fail(
           `grouped.group: "${nestedName}" is the column of nested rows, not a group column`,
         );
-      const nested = await nestedKnown(c, t.key, nestedName, named);
+      const nested = await nestedKnown(c, t.key, nestedName, named, hint);
       if ('error' in nested) return nested;
       const { known } = nested;
       const subtotal = uniq(g.subtotal);
@@ -1041,5 +1060,5 @@ export function createSheetTools(
     }
   }
 
-  return { specs: sheetSpecs(ctx.datasourceKind ?? 'postgresql'), run };
+  return { specs: sheetSpecs(dialect), run };
 }

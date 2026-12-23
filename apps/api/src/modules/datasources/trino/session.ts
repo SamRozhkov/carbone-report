@@ -12,6 +12,7 @@ import { AppError, text, translateMsg, type Msg } from '../../../lib/errors';
 import { parseSqlParams, SqlParamError } from '../../queries/sql-params';
 import type { SourceSession } from '../adapter';
 import { createTrinoClient, type TrinoClientFactory, type TrinoConnection } from './connection';
+import { describeTable, listTables } from './introspect';
 import { redactTrinoSecrets, runTrinoStatement, trinoSecrets, type TrinoClient } from './protocol';
 import { compileTrinoParams } from './sql-params';
 import { normalizeTrinoRows } from './values';
@@ -72,7 +73,6 @@ function createTrinoSession(
         what: text('sql.check'),
       },
     );
-  const pending = () => Promise.reject(new Error('Trino session method is not implemented'));
   return {
     run,
     execute: async ({ what, sql, params, limit, deadline }) => {
@@ -108,8 +108,8 @@ function createTrinoSession(
       checkQuery(client, connection, sourceName, timeoutMs, secrets, sql, locale),
     probe: ({ sql, locale }) =>
       probeQuery(client, connection, sourceName, timeoutMs, secrets, sql, locale),
-    listTables: pending,
-    describeTable: pending,
+    listTables: (search) => listTables(run, connection, search),
+    describeTable: (ref) => describeTable(run, connection, ref),
   };
 }
 

@@ -89,7 +89,11 @@ const snapshot: SheetSnapshot = {
 };
 const labels = { total: 'Итого', subtotal: 'Итого по группе' };
 
-const setup = (snap: SheetSnapshot | null = snapshot, probe: QueryProbe = sampledProbe) => {
+const setup = (
+  snap: SheetSnapshot | null = snapshot,
+  probe: QueryProbe = sampledProbe,
+  datasourceKind?: 'postgresql' | 'mssql' | 'trino' | 'mixed',
+) => {
   const inject = vi.fn<Inject>(async (_m, url, payload) => {
     const sql = (payload as { sql: string }).sql;
     if (url === CHECK)
@@ -109,6 +113,7 @@ const setup = (snap: SheetSnapshot | null = snapshot, probe: QueryProbe = sample
     draft,
     snapshot: snap ?? undefined,
     checkPaths: createPathChecker({ inject, templateId: TID, draft }),
+    datasourceKind,
   });
   return { inject, tools };
 };
@@ -169,6 +174,20 @@ describe('createSheetTools', () => {
     expect(await setup().tools.run('toString', {})).toEqual({
       result: { error: 'unknown tool: toString' },
     });
+  });
+
+  it('Trino tool descriptions require named ROW values inside array_agg', () => {
+    const descriptions = JSON.stringify(setup(snapshot, sampledProbe, 'trino').tools.specs);
+    expect(descriptions).toContain('array_agg(CAST(ROW(...) AS ROW(named fields)))');
+    expect(descriptions).not.toContain('json_agg');
+    expect(descriptions).not.toContain('FOR JSON PATH');
+  });
+
+  it('mixed tool descriptions explicitly name PostgreSQL, MSSQL and Trino SQL', () => {
+    const descriptions = JSON.stringify(setup(snapshot, sampledProbe, 'mixed').tools.specs);
+    expect(descriptions).toContain('json_agg for PostgreSQL');
+    expect(descriptions).toContain('FOR JSON PATH for MSSQL');
+    expect(descriptions).toContain('array_agg(CAST(ROW(...) AS ROW(named fields))) for Trino');
   });
 
   describe('propose_sheet', () => {
@@ -396,6 +415,14 @@ describe('createSheetTools', () => {
       const t = errorText(await tools.run('propose_sheet', sheet(grouped)));
       expect(t).toContain('is not a nested array of rows');
       expect(t).toContain('json_agg');
+    });
+
+    it('rows не вложенный массив для Trino — ошибка с named ROW и array_agg', async () => {
+      const { tools } = setup(snapshot, { ok: true, sampled: true, nested: [] }, 'trino');
+      const t = errorText(await tools.run('propose_sheet', sheet(grouped)));
+      expect(t).toContain('is not a nested array of rows');
+      expect(t).toContain('array_agg(CAST(ROW(...) AS ROW(named fields)))');
+      expect(t).not.toContain('json_agg');
     });
 
     it('неизвестная вложенная колонка при sampled: true — ошибка с колонками пробы', async () => {

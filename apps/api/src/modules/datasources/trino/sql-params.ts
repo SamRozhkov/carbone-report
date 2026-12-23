@@ -53,7 +53,7 @@ export function compileTrinoParams(sql: string, values: Record<string, unknown>)
         if (value.length === 0) {
           out += 'SELECT NULL WHERE 1 = 0';
         } else {
-          const expressions = value.map((item) => encodeTrinoExpression(name, item));
+          const expressions = Array.from(value, (item) => encodeTrinoExpression(name, item));
           using.push(...expressions);
           out += expressions.map(() => '?').join(', ');
         }

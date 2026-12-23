@@ -138,7 +138,7 @@ const MAX_FOUND = 40;
 
 type Tok =
   | { t: 'word'; v: string } // слово без кавычек, v — как в тексте
-  | { t: 'name'; v: string; u?: boolean } // идентификатор в двойных кавычках, v — без кавычек
+  | { t: 'name'; v: string; u?: boolean } // идентификатор в кавычках, v — без них
   | { t: 'punct'; v: string }
   | { t: 'lit'; v: string } // строка, долларовая строка, число
   | { t: 'param'; v: string };
@@ -168,6 +168,12 @@ function tokenize(sql: string, dialect: SqlDialect): Tok[] {
       if (raw.startsWith('[')) {
         const closed = raw.length >= 2 && raw.endsWith(']');
         const body = raw.slice(1, closed ? -1 : undefined).replaceAll(']]', ']');
+        toks.push({ t: 'name', v: body });
+        continue;
+      }
+      if (raw.startsWith('`')) {
+        const closed = raw.length >= 2 && raw.endsWith('`');
+        const body = raw.slice(1, closed ? -1 : undefined).replaceAll('``', '`');
         toks.push({ t: 'name', v: body });
         continue;
       }

@@ -208,6 +208,7 @@ describe('checkReadOnlySql: Trino', () => {
     "SELECT 'CALL EXECUTE DELETE WITH SESSION' AS value",
     'SELECT session, query, raw_query FROM tpch.tiny.nation',
     'SELECT * FROM TABLE(lower_case(1))',
+    "SELECT * FROM TABLE(tpch.system.`quer``y`('SELECT 1'))",
   ])('разрешает чтение Trino: %s', (sql) => {
     expect(checkReadOnlySql(sql, 'trino')).toEqual({ ok: true });
   });
@@ -239,11 +240,15 @@ describe('checkReadOnlySql: Trino', () => {
     'REVOKE SELECT ON TABLE t FROM role',
     "WITH SESSION foo = 'bar' SELECT 1",
     "WITH /* comment */ SESSION foo = 'bar' SELECT 1",
+    "WITH /* outer /* inner */ SESSION foo = 'bar' SELECT 1 /* tail */",
+    'SELECT 1 /* outer /* inner */; DELETE FROM t /* tail */',
     "SELECT * FROM TABLE(query('SELECT 1'))",
     "SELECT * FROM TABLE(raw_query('SELECT 1'))",
     "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
     "SELECT * FROM TABLE(tpch.system.raw_query('SELECT 1'))",
     'SELECT * FROM TABLE("tpch"."system"."QUERY"(\'SELECT 1\'))',
+    "SELECT * FROM TABLE(tpch.system.`query`('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.`raw_query`('SELECT 1'))",
   ])('отклоняет запись, control и native pass-through Trino: %s', (sql) => {
     expect(checkReadOnlySql(sql, 'trino').ok).toBe(false);
   });
@@ -255,6 +260,9 @@ describe('checkReadOnlySql: Trino', () => {
         found: 'raw_query',
       },
     );
+    expect(
+      checkReadOnlySql("SELECT * FROM TABLE(catalog.system.`RAW_QUERY`('x'))", 'trino'),
+    ).toEqual({ ok: false, found: 'raw_query' });
   });
 
   it('не переносит Trino restrictions на generic и сохраняет запрет cross-database в MSSQL', () => {

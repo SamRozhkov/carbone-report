@@ -63,6 +63,26 @@ describe('compileTrinoParams', () => {
     });
   });
 
+  it('не заменяет параметры внутри backtick identifiers, включая doubled backticks', () => {
+    expect(compileTrinoParams('SELECT `:x`, `x``y`, :x', { x: 42 })).toEqual({
+      text: "EXECUTE IMMEDIATE 'SELECT `:x`, `x``y`, ?' USING 42",
+    });
+  });
+
+  it('продолжает компиляцию после первого */ в flat block comment', () => {
+    expect(
+      compileTrinoParams('SELECT :x /* outer /* inner */ || :y /* tail */', { x: 1, y: 2 }),
+    ).toEqual({
+      text: "EXECUTE IMMEDIATE 'SELECT ? /* outer /* inner */ || ? /* tail */' " + 'USING 1, 2',
+    });
+    expect(
+      compileTrinoParams('SELECT :x /* outer /* inner */; SELECT :y /* tail */', { x: 1, y: 2 }),
+    ).toEqual({
+      text:
+        "EXECUTE IMMEDIATE 'SELECT ? /* outer /* inner */; SELECT ? /* tail */' " + 'USING 1, 2',
+    });
+  });
+
   it('injection string остаётся одним USING expression и не меняет embedded SQL', () => {
     const sql = 'SELECT * FROM t WHERE name = :name';
     const injection = "x' OR 1 = 1; DELETE FROM t --";
@@ -79,6 +99,15 @@ describe('compileTrinoParams', () => {
   it('отклоняет missing и undefined values', () => {
     expect(() => compileTrinoParams('SELECT :x', {})).toThrow(/Trino parameter "x".*no value/i);
     expect(() => compileTrinoParams('SELECT :x', { x: undefined })).toThrow(/unsupported value/i);
+  });
+
+  it('отклоняет hole в sparse array как unsupported undefined value', () => {
+    const ids = new Array<number>(3);
+    ids[0] = 1;
+    ids[2] = 3;
+    expect(() => compileTrinoParams('SELECT * FROM t WHERE id IN (:ids)', { ids })).toThrow(
+      /unsupported value/i,
+    );
   });
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(

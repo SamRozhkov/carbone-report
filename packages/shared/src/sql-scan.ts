@@ -25,10 +25,11 @@ export function isSqlIdentChar(ch: string | undefined): boolean {
 const DOLLAR_TAG = /^\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/;
 
 /**
- * Делит SQL на код и пропускаемые участки: комментарии `--` и `/* *\/` (с вложенностью), строки,
- * идентификаторы в двойных кавычках. PostgreSQL и generic также распознают `E'…'` и долларовые
- * строки; MSSQL и generic — идентификаторы `[name]` с экранированием `]]`; Trino использует только
- * SQL-standard forms. Незакрытый участок
+ * Делит SQL на код и пропускаемые участки: комментарии `--` и `/* *\/`, строки и идентификаторы
+ * в кавычках. Block comments вложенные у PostgreSQL/MSSQL/generic; Trino заканчивает их на первом `*\/`.
+ * PostgreSQL и generic также распознают `E'…'` и долларовые
+ * строки; MSSQL и generic — идентификаторы `[name]` с экранированием `]]`; Trino также распознает
+ * backtick identifiers с удвоением символа внутри имени. Незакрытый участок
  * тянется до конца текста. Участки идут подряд и покрывают весь текст.
  */
 export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSegment[] {
@@ -58,6 +59,11 @@ export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSeg
     }
 
     if (c === '/' && next === '*') {
+      if (dialect === 'trino') {
+        const end = sql.indexOf('*/', i + 2);
+        skip('blockComment', i, end === -1 ? n : end + 2);
+        continue;
+      }
       let depth = 0;
       let j = i;
       while (j < n) {
@@ -102,8 +108,12 @@ export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSeg
       continue;
     }
 
-    if (c === '"' || (c === '[' && (dialect === 'mssql' || dialect === 'generic'))) {
-      const quote = c === '"' ? '"' : ']';
+    if (
+      c === '"' ||
+      (c === '`' && dialect === 'trino') ||
+      (c === '[' && (dialect === 'mssql' || dialect === 'generic'))
+    ) {
+      const quote = c === '[' ? ']' : c;
       let j = i + 1;
       while (j < n) {
         if (sql[j] === quote) {

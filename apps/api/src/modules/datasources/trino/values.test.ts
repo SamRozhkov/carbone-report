@@ -128,6 +128,24 @@ describe('Trino exact JSON values', () => {
     expect(result.rows).toEqual([{ pair: ['9007199254740993', null], items: null, nothing: null }]);
   });
 
+  it('recursively normalizes non-null unnamed ROW TYPE arguments', () => {
+    const pair = type('row', [
+      type('decimal'),
+      type('array', [type('map', [type('varchar'), type('decimal')])]),
+    ]);
+    const result = normalizeTrinoRows([
+      {
+        id: 'query-1',
+        columns: [
+          { name: 'pair', type: 'row(decimal,array(map(varchar,decimal)))', typeSignature: pair },
+        ],
+        data: [[['1.25', [{ total: '2.50' }]]]],
+      },
+    ]);
+
+    expect(result.rows).toEqual([{ pair: [1.25, [{ total: 2.5 }]] }]);
+  });
+
   it('keeps page order and columns announced before later data pages', () => {
     const result = normalizeTrinoRows([
       {

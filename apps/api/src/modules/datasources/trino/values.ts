@@ -51,7 +51,13 @@ function argument(
 
 function rowFields(signature: TrinoTypeSignature | undefined) {
   return (signature?.arguments ?? []).map((entry) => {
-    const field = entry.value as { name?: unknown; typeSignature?: TrinoTypeSignature } | undefined;
+    if (entry.kind === 'TYPE') {
+      return { name: undefined, signature: entry.value as TrinoTypeSignature | undefined };
+    }
+    const field =
+      entry.kind === 'NAMED_TYPE'
+        ? (entry.value as { name?: unknown; typeSignature?: TrinoTypeSignature } | undefined)
+        : undefined;
     return {
       name: typeof field?.name === 'string' ? field.name : undefined,
       signature: field?.typeSignature,

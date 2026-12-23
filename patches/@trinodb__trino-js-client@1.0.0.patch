@@ -1,0 +1,143 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 572b2818afbe682dd48d76511d3c617b02b40509..b09dc0bb578989216b8c261de02656bbfc8a00a0 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -32,6 +32,7 @@ export type ConnectionOptions = {
+     readonly extraCredential?: ExtraCredential;
+     readonly ssl?: SecureContextOptions;
+     readonly extraHeaders?: RequestHeaders;
++    readonly parseReviver?: AxiosRequestConfig['parseReviver'];
+ };
+ export type QueryStage = {
+     stageId: string;
+@@ -114,6 +115,7 @@ export type Query = {
+     session?: Session;
+     extraCredential?: ExtraCredential;
+     extraHeaders?: RequestHeaders;
++    signal?: AbortSignal;
+ };
+ declare class Client {
+     private readonly clientConfig;
+@@ -144,6 +146,8 @@ declare class Client {
+      * @returns The result of the query.
+      */
+     cancel(queryId: string): Promise<QueryResult>;
++    cancelUri(nextUri: string, signal?: AbortSignal): Promise<void>;
++    close(): void;
+ }
+ export declare class Iterator<T> implements AsyncIterableIterator<T> {
+     private readonly iter;
+@@ -174,7 +178,8 @@ export declare class Iterator<T> implements AsyncIterableIterator<T> {
+ export declare class QueryIterator implements AsyncIterableIterator<QueryResult> {
+     private readonly client;
+     private queryResult;
+-    constructor(client: Client, queryResult: QueryResult);
++    private readonly signal;
++    constructor(client: Client, queryResult: QueryResult, signal?: AbortSignal);
+     [Symbol.asyncIterator](): AsyncIterableIterator<QueryResult>;
+     /**
+      * It returns true if the queryResult object has a nextUri property, and false otherwise
+@@ -213,5 +218,7 @@ export declare class Trino {
+      * @returns The result of the query.
+      */
+     cancel(queryId: string): Promise<QueryResult>;
++    cancelUri(nextUri: string, signal?: AbortSignal): Promise<void>;
++    close(): void;
+ }
+ export {};
+diff --git a/dist/index.js b/dist/index.js
+index 6b038143be37baf8ff12f0df5732f5378ac2c2ed..ac2ad1c4307966075eb4b2b02c86b0db7777101e 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -74,6 +74,9 @@ const TRINO_SET_SESSION_HEADER = TRINO_HEADER_PREFIX + 'Set-Session';
+ const TRINO_CLEAR_SESSION_HEADER = TRINO_HEADER_PREFIX + 'Clear-Session';
+ const TRINO_SET_ROLE_HEADER = TRINO_HEADER_PREFIX + 'Set-Role';
+ const TRINO_EXTRA_CREDENTIAL_HEADER = TRINO_HEADER_PREFIX + 'Extra-Credential';
++const TRINO_TRANSACTION_HEADER = TRINO_HEADER_PREFIX + 'Transaction-Id';
++const TRINO_STARTED_TRANSACTION_HEADER = TRINO_HEADER_PREFIX + 'Started-Transaction-Id';
++const TRINO_CLEAR_TRANSACTION_HEADER = TRINO_HEADER_PREFIX + 'Clear-Transaction-Id';
+ class BasicAuth {
+     constructor(username, password) {
+         this.username = username;
+@@ -114,6 +117,7 @@ class Client {
+         const clientConfig = {
+             baseURL: (_b = options.server) !== null && _b !== void 0 ? _b : DEFAULT_SERVER,
+             httpsAgent: agent,
++            parseReviver: options.parseReviver,
+         };
+         const headers = Object.assign({ [TRINO_USER_HEADER]: DEFAULT_USER, [TRINO_SOURCE_HEADER]: (_c = options.source) !== null && _c !== void 0 ? _c : DEFAULT_SOURCE, [TRINO_CATALOG_HEADER]: options.catalog, [TRINO_SCHEMA_HEADER]: options.schema, [TRINO_SESSION_HEADER]: encodeAsString((_d = options.session) !== null && _d !== void 0 ? _d : {}), [TRINO_EXTRA_CREDENTIAL_HEADER]: encodeAsString((_e = options.extraCredential) !== null && _e !== void 0 ? _e : {}) }, ((_f = options.extraHeaders) !== null && _f !== void 0 ? _f : {}));
+         if (options.auth && options.auth.type === 'basic') {
+@@ -150,6 +154,13 @@ class Client {
+                 if (TRINO_CLEAR_SESSION_HEADER.toLowerCase() in respHeaders) {
+                     reqHeaders[TRINO_SESSION_HEADER] = undefined;
+                 }
++                if (TRINO_STARTED_TRANSACTION_HEADER.toLowerCase() in respHeaders) {
++                    reqHeaders[TRINO_TRANSACTION_HEADER] =
++                        respHeaders[TRINO_STARTED_TRANSACTION_HEADER.toLowerCase()];
++                }
++                if (TRINO_CLEAR_TRANSACTION_HEADER.toLowerCase() in respHeaders) {
++                    reqHeaders[TRINO_TRANSACTION_HEADER] = undefined;
++                }
+                 if (TRINO_ADDED_PREPARE_HEADER.toLowerCase() in respHeaders) {
+                     const prep = reqHeaders[TRINO_PREPARED_STATEMENT_HEADER];
+                     reqHeaders[TRINO_PREPARED_STATEMENT_HEADER] =
+@@ -176,8 +187,9 @@ class Client {
+                 url: '/v1/statement',
+                 data: req.query,
+                 headers: cleanHeaders(headers),
++                signal: req.signal,
+             };
+-            return this.request(requestConfig).then(result => new Iterator(new QueryIterator(this, result)));
++            return this.request(requestConfig).then(result => new Iterator(new QueryIterator(this, result, req.signal)));
+         });
+     }
+     /**
+@@ -200,6 +212,14 @@ class Client {
+             return this.request({ url: `/v1/query/${queryId}`, method: 'DELETE' }).then(_ => ({ id: queryId }));
+         });
+     }
++    cancelUri(nextUri, signal) {
++        return __awaiter(this, void 0, void 0, function* () {
++            return this.request({ url: nextUri, method: 'DELETE', signal }).then(_ => undefined);
++        });
++    }
++    close() {
++        this.clientConfig.httpsAgent.destroy();
++    }
+ }
+ class Iterator {
+     constructor(iter) {
+@@ -274,9 +294,10 @@ exports.Iterator = Iterator;
+  * Iterator for the query result data.
+  */
+ class QueryIterator {
+-    constructor(client, queryResult) {
++    constructor(client, queryResult, signal) {
+         this.client = client;
+         this.queryResult = queryResult;
++        this.signal = signal;
+     }
+     [Symbol.asyncIterator]() {
+         return this;
+@@ -301,6 +322,7 @@ class QueryIterator {
+             }
+             this.queryResult = yield this.client.request({
+                 url: this.queryResult.nextUri,
++                signal: this.signal,
+             });
+             const data = (_a = this.queryResult.data) !== null && _a !== void 0 ? _a : [];
+             if (data.length === 0) {
+@@ -353,5 +375,13 @@ class Trino {
+             return this.client.cancel(queryId);
+         });
+     }
++    cancelUri(nextUri, signal) {
++        return __awaiter(this, void 0, void 0, function* () {
++            return this.client.cancelUri(nextUri, signal);
++        });
++    }
++    close() {
++        this.client.close();
++    }
+ }
+ exports.Trino = Trino;

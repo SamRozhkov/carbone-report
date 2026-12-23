@@ -21,6 +21,7 @@ CMD ["sh", "-c", "pnpm install --frozen-lockfile --filter @carbone-reports/api..
 FROM base AS build
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches patches
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/

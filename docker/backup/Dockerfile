@@ -12,6 +12,7 @@ ENV PNPM_HOME=/pnpm \
 RUN corepack enable && corepack prepare pnpm@10.34.6 --activate
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches patches
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/backup-agent/package.json apps/backup-agent/

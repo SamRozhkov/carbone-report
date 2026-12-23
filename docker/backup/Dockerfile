@@ -1,11 +1,11 @@
 # Образ сервиса backup: агент бэкапа (apps/backup-agent, Node) и скрипты docker/backup поверх
-# postgres:17-alpine (pg_dump той же мажорной версии, что у сервера) с rclone (STORAGE_BACKEND=s3).
+# postgres:17-alpine3.23 (pg_dump той же мажорной версии, что у сервера) с rclone (STORAGE_BACKEND=s3).
 # Контекст сборки — корень репозитория: в образ входят агент и миграции apps/api/drizzle того же
 # коммита — по ним агент проверяет версию схемы бэкапа и доводит восстановленную базу до текущей.
 # Без BuildKit-only инструкций: образ собирается и классическим сборщиком (testcontainers).
 
 # --- Сборка агента (тот же базовый образ, что у api) ---
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     CI=true
@@ -26,7 +26,7 @@ RUN pnpm --filter @carbone-reports/backup-agent deploy --prod --legacy /out \
  && rm -rf /out/src /out/test
 
 # --- Образ ---
-FROM postgres:17-alpine
+FROM postgres:17-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
 RUN apk add --no-cache rclone nodejs
 COPY docker/backup/entrypoint.sh docker/backup/backup.sh docker/backup/archive-storage.sh docker/backup/lib.sh /backup/
 RUN chmod 755 /backup/*.sh

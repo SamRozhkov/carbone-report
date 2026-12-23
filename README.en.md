@@ -16,7 +16,7 @@ Specification: `docs/superpowers/specs/2026-10-02-carbone-reports-design.md` (in
 
 ## API development
 
-Requirements: Node 22 (`nvm use`), pnpm 10 (`corepack enable`), a running Docker (for integration tests).
+Requirements: Node 24 (`nvm use`), pnpm 10 (`corepack enable`), a running Docker (for integration tests).
 
 ```bash
 pnpm install
@@ -125,7 +125,7 @@ The API takes the client IP from `X-Forwarded-For`, which nginx appends: by defa
 CI publishes images after green checks:
 
 - `ghcr.io/samrozhkov/carbone-report-api`, `ghcr.io/samrozhkov/carbone-report-web`;
-- `ghcr.io/samrozhkov/carbone-report-backup` (the `backup` service: a Node backup agent on top of `postgres:17-alpine` + `rclone`);
+- `ghcr.io/samrozhkov/carbone-report-backup` (the `backup` service: a Node backup agent on top of `postgres:17-alpine3.23` + `rclone`);
 - tags: `latest` and `main` — the latest `main` build, `sha-<commit>`, `X.Y.Z` and `X.Y` — releases from `vX.Y.Z` tags.
 
 ```bash
@@ -158,7 +158,7 @@ In production the session cookie is marked `Secure` (with `COOKIE_SECURE=true` i
 
 **What a backup includes:** the `app` database (`pg_dump -Fc`) and the template and report files — the bucket in the `s3` service. The `backup` service copies the bucket with `rclone` (the `SeaweedFS` provider) into a temporary directory and packs it into `storage.tar.gz`, in the same format that the `storage` volume used to give; the temporary directory is then deleted. The dump and the bucket copy are taken under one lock, so they are consistent: while a backup is running, the API postpones file deletion.
 
-The `backup` service is the backup agent (`apps/backup-agent`, Node). It starts together with the stack, runs backups on a schedule as well as backups and restores from the admin UI ([Backups in the admin UI](#backups-in-the-admin-ui)), and calls the same `docker/backup/*.sh` scripts. The image is built from `docker/backup/Dockerfile` with the repository root as the context: `postgres:17-alpine`, `rclone`, Node, the agent, the scripts and the `apps/api/drizzle` migrations (the agent uses them to check the schema version of a backup). Changing the scripts requires a rebuild: `docker compose build backup`. S3 settings are passed to `rclone` by environment variables (`RCLONE_CONFIG_S3_*`); there is no configuration file with the keys.
+The `backup` service is the backup agent (`apps/backup-agent`, Node). It starts together with the stack, runs backups on a schedule as well as backups and restores from the admin UI ([Backups in the admin UI](#backups-in-the-admin-ui)), and calls the same `docker/backup/*.sh` scripts. The image is built from `docker/backup/Dockerfile` with the repository root as the context: `postgres:17-alpine3.23`, `rclone`, Node, the agent, the scripts and the `apps/api/drizzle` migrations (the agent uses them to check the schema version of a backup). Changing the scripts requires a rebuild: `docker compose build backup`. S3 settings are passed to `rclone` by environment variables (`RCLONE_CONFIG_S3_*`); there is no configuration file with the keys.
 
 **What is not included:**
 

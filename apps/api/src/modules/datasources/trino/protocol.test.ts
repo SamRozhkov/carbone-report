@@ -5,6 +5,9 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Trino, type QueryResult } from '@trinodb/trino-js-client';
+import { Deadline } from '../../../lib/deadline';
+import { AppError, text } from '../../../lib/errors';
+import { runTrinoStatement } from './protocol';
 
 const require = createRequire(import.meta.url);
 const clientPath = require.resolve('@trinodb/trino-js-client');
@@ -197,5 +200,143 @@ describe('patched Trino transport', () => {
     trino.close();
 
     expect(destroy).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Trino statement protocol', () => {
+  it.each([429, 502, 503, 504])(
+    'retries HTTP %i without repeating a successful statement',
+    async (status) => {
+      let attempts = 0;
+      const server = await mockTrino((_req, res) => {
+        attempts += 1;
+        if (attempts === 1) {
+          res.writeHead(status, status === 429 ? { 'retry-after': '0' } : undefined);
+          res.end();
+          return;
+        }
+        json(res, { id: 'query-1', data: [[1]] });
+      });
+      const trino = Trino.create({ server: server.url });
+
+      const pages = await runTrinoStatement(trino, 'SELECT 1', { timeoutMs: 1000 });
+
+      expect(attempts).toBe(2);
+      expect(pages.at(-1)?.data).toEqual([[1]]);
+      trino.close();
+    },
+  );
+
+  it('honors Retry-After before retrying a 429 response', async () => {
+    let attempts = 0;
+    const delays: number[] = [];
+    const server = await mockTrino((_req, res) => {
+      attempts += 1;
+      if (attempts === 1) {
+        res.writeHead(429, { 'retry-after': '2' });
+        res.end();
+        return;
+      }
+      json(res, { id: 'query-1' });
+    });
+    const trino = Trino.create({ server: server.url });
+
+    await runTrinoStatement(trino, 'SELECT 1', {
+      timeoutMs: 5000,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(delays).toEqual([2000]);
+    expect(attempts).toBe(2);
+    trino.close();
+  });
+
+  it('stops retrying at the existing deadline', async () => {
+    let attempts = 0;
+    const server = await mockTrino((_req, res) => {
+      attempts += 1;
+      res.writeHead(503);
+      res.end();
+    });
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT 1', {
+      timeoutMs: 1000,
+      deadline: new Deadline(20),
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('TIMEOUT');
+    expect(attempts).toBe(1);
+    trino.close();
+  });
+
+  it('maps Trino SQL failures and redacts credentials from every error field', async () => {
+    const server = await mockTrino((_req, res) =>
+      json(res, {
+        id: 'query-1',
+        error: {
+          message: 'denied for super-secret and Basic cmVhZGVyOnN1cGVyLXNlY3JldA==',
+          errorCode: 1,
+          errorName: 'USER_ERROR',
+          errorType: 'USER_ERROR',
+          failureInfo: { type: 'Error', message: 'denied', suppressed: [], stack: [] },
+        },
+      }),
+    );
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT 1', {
+      what: text('sql.check'),
+      secrets: ['super-secret', 'Basic cmVhZGVyOnN1cGVyLXNlY3JldA=='],
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('SQL_ERROR');
+    const appError = error as AppError;
+    expect(JSON.stringify([appError.message, appError.details, appError.internal])).not.toContain(
+      'super-secret',
+    );
+    expect(JSON.stringify([appError.message, appError.details, appError.internal])).not.toContain(
+      'cmVhZGVyOnN1cGVyLXNlY3JldA==',
+    );
+    trino.close();
+  });
+
+  it('maps other HTTP failures to datasource unavailable without retrying', async () => {
+    let attempts = 0;
+    const server = await mockTrino((_req, res) => {
+      attempts += 1;
+      res.writeHead(400);
+      res.end();
+    });
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT 1', {
+      sourceName: 'Reporting',
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({ code: 'DATASOURCE_UNAVAILABLE', status: 502 });
+    expect(attempts).toBe(1);
+    trino.close();
+  });
+
+  it('does not issue a request or retry after a local abort', async () => {
+    const server = await mockTrino((_req, res) => json(res, { id: 'unused' }));
+    const trino = Trino.create({ server: server.url });
+    const controller = new AbortController();
+    controller.abort();
+
+    const error = await runTrinoStatement(trino, 'SELECT 1', {
+      signal: controller.signal,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('TIMEOUT');
+    expect(server.requests).toHaveLength(0);
+    trino.close();
   });
 });

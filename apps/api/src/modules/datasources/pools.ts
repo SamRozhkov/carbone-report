@@ -8,6 +8,7 @@ import { notFound } from '../../lib/errors';
 import type { DatasourceConnection, SourceAdapter } from './adapter';
 import { createMssqlAdapter } from './mssql';
 import { createPostgresqlAdapter } from './postgresql';
+import { createTrinoAdapter } from './trino';
 
 export function connParamsFromRow(row: DatasourceRow, key: Buffer): DatasourceConnection {
   const base = {
@@ -38,8 +39,10 @@ export function createSourceAdapter(connection: DatasourceConnection): SourceAda
       return createPostgresqlAdapter(connection);
     case 'mssql':
       return createMssqlAdapter(connection);
+    case 'trino':
+      return createTrinoAdapter(connection);
     default:
-      throw new Error(`unsupported datasource kind: ${connection.kind}`);
+      throw new Error('unsupported datasource kind');
   }
 }
 

@@ -486,6 +486,30 @@ describe('только чтение в схемах (§47.2)', () => {
     ).toBe(true);
   });
 
+  it('shared schemas остаются generic для Trino-specific pass-through и WITH SESSION', () => {
+    expect(
+      TemplateQuery.safeParse({
+        key: 'q',
+        sql: "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+        mode: 'list',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: false,
+        defaultValue: null,
+        options: null,
+        sql: "WITH SESSION foo = 'bar' SELECT 1",
+        multiple: false,
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+  });
+
   it('TemplateParam query: пустой SQL — только sqlRequired', () => {
     const r = TemplateParam.safeParse({
       name: 'p',

@@ -196,6 +196,75 @@ describe('checkReadOnlySql: generic', () => {
   });
 });
 
+describe('checkReadOnlySql: Trino', () => {
+  it.each([
+    'SELECT 1',
+    'WITH rows AS (SELECT 1 AS id) SELECT id FROM rows',
+    'VALUES (1), (2)',
+    'TABLE tpch.tiny.nation',
+    'SELECT * FROM tpch.tiny.nation',
+    'SELECT * FROM "tpch"."tiny"."nation"',
+    '(SELECT 1) UNION ALL (SELECT 2)',
+    "SELECT 'CALL EXECUTE DELETE WITH SESSION' AS value",
+    'SELECT session, query, raw_query FROM tpch.tiny.nation',
+    'SELECT * FROM TABLE(lower_case(1))',
+  ])('разрешает чтение Trino: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'trino')).toEqual({ ok: true });
+  });
+
+  it.each([
+    'INSERT INTO t VALUES (1)',
+    'UPDATE t SET value = 1',
+    'DELETE FROM t',
+    'MERGE INTO t USING s ON true WHEN MATCHED THEN UPDATE SET value = 1',
+    'CREATE TABLE t (id int)',
+    'ALTER TABLE t ADD COLUMN value int',
+    'DROP TABLE t',
+    'TRUNCATE TABLE t',
+    'WITH x AS (CREATE TABLE t (id int)) SELECT 1',
+    'SELECT 1; SELECT 2',
+    "CALL system.runtime.kill_query('x')",
+    'WITH x AS (CALL p()) SELECT 1',
+    "EXECUTE IMMEDIATE 'SELECT 1'",
+    "SELECT * FROM (EXECUTE IMMEDIATE 'SELECT 1')",
+    'PREPARE q FROM SELECT 1',
+    'DEALLOCATE PREPARE q',
+    'START TRANSACTION READ ONLY',
+    'COMMIT',
+    'ROLLBACK',
+    "SET SESSION query_max_run_time = '1h'",
+    'RESET SESSION query_max_run_time',
+    'USE catalog.schema',
+    'GRANT SELECT ON TABLE t TO role',
+    'REVOKE SELECT ON TABLE t FROM role',
+    "WITH SESSION foo = 'bar' SELECT 1",
+    "WITH /* comment */ SESSION foo = 'bar' SELECT 1",
+    "SELECT * FROM TABLE(query('SELECT 1'))",
+    "SELECT * FROM TABLE(raw_query('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.raw_query('SELECT 1'))",
+    'SELECT * FROM TABLE("tpch"."system"."QUERY"(\'SELECT 1\'))',
+  ])('отклоняет запись, control и native pass-through Trino: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'trino').ok).toBe(false);
+  });
+
+  it('сообщает имя pass-through function без учёта квалификации и регистра', () => {
+    expect(checkReadOnlySql("SELECT * FROM TABLE(catalog.system.RAW_QUERY('x'))", 'trino')).toEqual(
+      {
+        ok: false,
+        found: 'raw_query',
+      },
+    );
+  });
+
+  it('не переносит Trino restrictions на generic и сохраняет запрет cross-database в MSSQL', () => {
+    const passThrough = "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))";
+    expect(checkReadOnlySql(passThrough, 'generic')).toEqual({ ok: true });
+    expect(checkReadOnlySql('SELECT * FROM otherdb.dbo.items', 'mssql').ok).toBe(false);
+    expect(checkReadOnlySql('SELECT * FROM tpch.tiny.nation', 'trino')).toEqual({ ok: true });
+  });
+});
+
 describe('FORBIDDEN_SQL_FUNCTIONS', () => {
   it.each(FORBIDDEN_SQL_FUNCTIONS.map((p) => [p, sample(p)]))(
     '%s: вызов %s запрещён',

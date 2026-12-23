@@ -1,5 +1,5 @@
 /** Вид участка SQL: код или содержимое, которое разбор пропускает целиком. */
-export type SqlDialect = 'postgresql' | 'mssql' | 'generic';
+export type SqlDialect = 'postgresql' | 'mssql' | 'trino' | 'generic';
 
 export type SqlSegmentKind =
   'code' | 'lineComment' | 'blockComment' | 'string' | 'quotedIdent' | 'dollarString';
@@ -27,7 +27,8 @@ const DOLLAR_TAG = /^\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/;
 /**
  * Делит SQL на код и пропускаемые участки: комментарии `--` и `/* *\/` (с вложенностью), строки,
  * идентификаторы в двойных кавычках. PostgreSQL и generic также распознают `E'…'` и долларовые
- * строки; MSSQL и generic — идентификаторы `[name]` с экранированием `]]`. Незакрытый участок
+ * строки; MSSQL и generic — идентификаторы `[name]` с экранированием `]]`; Trino использует только
+ * SQL-standard forms. Незакрытый участок
  * тянется до конца текста. Участки идут подряд и покрывают весь текст.
  */
 export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSegment[] {
@@ -77,7 +78,10 @@ export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSeg
 
     if (c === "'") {
       const isEscape =
-        dialect !== 'mssql' && i > 0 && /[eE]/.test(sql[i - 1]!) && !prevIsIdent(i - 1);
+        (dialect === 'postgresql' || dialect === 'generic') &&
+        i > 0 &&
+        /[eE]/.test(sql[i - 1]!) &&
+        !prevIsIdent(i - 1);
       let j = i + 1;
       while (j < n) {
         if (isEscape && sql[j] === '\\') {
@@ -98,7 +102,7 @@ export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSeg
       continue;
     }
 
-    if (c === '"' || (c === '[' && dialect !== 'postgresql')) {
+    if (c === '"' || (c === '[' && (dialect === 'mssql' || dialect === 'generic'))) {
       const quote = c === '"' ? '"' : ']';
       let j = i + 1;
       while (j < n) {
@@ -116,7 +120,7 @@ export function scanSql(sql: string, dialect: SqlDialect = 'postgresql'): SqlSeg
       continue;
     }
 
-    if (c === '$' && dialect !== 'mssql' && !prevIsIdent(i)) {
+    if (c === '$' && (dialect === 'postgresql' || dialect === 'generic') && !prevIsIdent(i)) {
       const m = DOLLAR_TAG.exec(sql.slice(i));
       if (m) {
         const tag = m[0];

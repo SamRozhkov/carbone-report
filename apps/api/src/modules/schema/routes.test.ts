@@ -137,6 +137,25 @@ describe('schema routes используют SourceSession', () => {
   );
 
   it.each(['check', 'probe'] as const)(
+    '%s: Trino-specific forbidden SQL отклоняется до подключения',
+    async (method) => {
+      const { handlers, session, withReadOnly } = fixture('trino');
+      const result = await handlers.get(`/api/templates/:id/queries/${method}`)!(
+        request({
+          body: {
+            sql: "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+            datasourceId: DATASOURCE_ID,
+          },
+        }),
+      );
+
+      expect(result).toMatchObject({ ok: false });
+      expect(withReadOnly).not.toHaveBeenCalled();
+      expect(session[method]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['check', 'probe'] as const)(
     '%s: malformed parameter syntax отклоняется до подключения',
     async (method) => {
       const { handlers, session, withReadOnly } = fixture();

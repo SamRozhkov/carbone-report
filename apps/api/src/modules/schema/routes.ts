@@ -21,7 +21,7 @@ function preflightDraft(
 ): { ok: false; error: string } | undefined {
   const what = text('sql.check');
   try {
-    const result = checkReadOnlySql(sql, kind === 'trino' ? 'generic' : kind);
+    const result = checkReadOnlySql(sql, kind);
     if (!result.ok)
       throw new AppError('SQL_ERROR', 400, {
         key: 'sql.notReadOnly',

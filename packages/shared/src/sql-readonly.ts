@@ -92,6 +92,31 @@ const MSSQL_FORBIDDEN_WORDS = new Set([
   'LOCK',
 ]);
 const MSSQL_FORBIDDEN_FUNCTIONS = new Set(['openrowset', 'opendatasource', 'openquery']);
+const TRINO_FORBIDDEN_WORDS = new Set([
+  'ALTER',
+  'ANALYZE',
+  'BEGIN',
+  'CALL',
+  'COMMENT',
+  'COMMIT',
+  'CREATE',
+  'DEALLOCATE',
+  'DENY',
+  'DROP',
+  'EXECUTE',
+  'GRANT',
+  'PREPARE',
+  'REFRESH',
+  'RENAME',
+  'RESET',
+  'REVOKE',
+  'ROLLBACK',
+  'SET',
+  'START',
+  'TRUNCATE',
+  'USE',
+]);
+const TRINO_FORBIDDEN_FUNCTIONS = new Set(['query', 'raw_query']);
 const MSSQL_FORBIDDEN_TABLE_HINTS = new Set([
   'UPDLOCK',
   'XLOCK',
@@ -221,7 +246,8 @@ const fail = (found: string): ReadOnlySqlCheck => {
 /**
  * Запрос только читает данные (§47.1): одна команда, без изменяющих слов и блокировок строк.
  * PostgreSQL применяет FORBIDDEN_SQL_FUNCTIONS; MSSQL — denylist команд и внешнего/динамического
- * доступа; generic откладывает правила конкретной СУБД до разрешения datasource kind.
+ * доступа; Trino — denylist команд/control и connector pass-through functions; generic откладывает
+ * правила конкретной СУБД до разрешения datasource kind.
  */
 export function checkReadOnlySql(
   sql: string,
@@ -280,6 +306,10 @@ export function checkReadOnlySql(
         if (lock) return fail(['FOR', ...lock].join(' '));
       }
       if (FORBIDDEN_WORDS.has(w)) return fail(w);
+      if (dialect === 'trino') {
+        if (TRINO_FORBIDDEN_WORDS.has(w)) return fail(w);
+        if (w === 'WITH' && isWord(body[k + 1], 'SESSION')) return fail('WITH SESSION');
+      }
       if (dialect === 'mssql') {
         if (MSSQL_FORBIDDEN_WORDS.has(w)) return fail(w);
         if (
@@ -298,6 +328,7 @@ export function checkReadOnlySql(
     ) {
       const name = (x.t === 'param' ? x.v.slice(1) : x.v).toLowerCase();
       if (dialect === 'postgresql' && FORBIDDEN_RE.test(name)) return fail(name);
+      if (dialect === 'trino' && TRINO_FORBIDDEN_FUNCTIONS.has(name)) return fail(name);
       if (
         dialect === 'mssql' &&
         (MSSQL_FORBIDDEN_FUNCTIONS.has(name) || name === 'sp_executesql' || /^xp_/.test(name))

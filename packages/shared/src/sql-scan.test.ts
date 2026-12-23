@@ -151,4 +151,27 @@ describe('scanSql', () => {
     for (let k = 1; k < segs.length; k++) expect(segs[k]!.start).toBe(segs[k - 1]!.end);
     expect(segs.at(-1)!.end).toBe(sql.length);
   });
+
+  it('Trino использует SQL-standard strings и double quotes без PG/MSSQL расширений', () => {
+    const trinoParts = (sql: string) =>
+      scanSql(sql, 'trino').map((s) => [s.kind, sql.slice(s.start, s.end)]);
+    expect(trinoParts(`select 'a''b', "x""y" -- c\n/* d */`)).toEqual([
+      ['code', 'select '],
+      ['string', "'a''b'"],
+      ['code', ', '],
+      ['quotedIdent', '"x""y"'],
+      ['code', ' '],
+      ['lineComment', '-- c\n'],
+      ['blockComment', '/* d */'],
+    ]);
+    expect(trinoParts('select $$abc$$, [name], $x$y$x$')).toEqual([
+      ['code', 'select $$abc$$, [name], $x$y$x$'],
+    ]);
+    expect(trinoParts("select E'a\\'b', 1")).toEqual([
+      ['code', 'select E'],
+      ['string', "'a\\'"],
+      ['code', 'b'],
+      ['string', "', 1"],
+    ]);
+  });
 });

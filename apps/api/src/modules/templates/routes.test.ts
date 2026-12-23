@@ -195,6 +195,20 @@ describe('PUT /api/templates/:id/queries', () => {
     expect(r.statusCode).toBe(400);
     expect(reads).toBe(1);
   });
+
+  it('Trino: сохранение применяет concrete guard после generic schema validation', async () => {
+    app = await build([{ id: DS_A, kind: 'trino' }]);
+    const r = await authorized(app, 'PUT', `/api/templates/${TPL}/queries`, [
+      {
+        key: 'q1',
+        sql: "SELECT * FROM TABLE(tpch.system.raw_query('SELECT 1'))",
+        mode: 'list',
+        datasourceId: DS_A,
+      },
+    ]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.message).toContain('raw_query');
+  });
 });
 
 describe('PUT /api/templates/:id/params', () => {

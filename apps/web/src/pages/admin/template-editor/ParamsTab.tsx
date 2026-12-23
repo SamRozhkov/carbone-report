@@ -59,7 +59,7 @@ export function sqlRefs(sql: string): string[] {
   return [...new Set([...sql.matchAll(/(?<![:\w]):([A-Za-z_]\w*)/g)].map((m) => m[1]!))];
 }
 
-/** PostgreSQL: множественный параметр — = any(:имя); MSSQL — IN (:имя); одиночный — = :имя. */
+/** PostgreSQL: множественный параметр — = any(:имя); MSSQL/Trino — IN (:имя); одиночный — = :имя. */
 export function anyHints(
   sql: string,
   drafts: Draft[],
@@ -77,7 +77,7 @@ export function anyHints(
     if (p?.multiple)
       hints.push(
         i18n.t(
-          kind === 'mssql' ? 'editor:params.hintMultipleMssql' : 'editor:params.hintMultiple',
+          kind === 'postgresql' ? 'editor:params.hintMultiple' : 'editor:params.hintMultipleIn',
           {
             label: p.label || n,
             name: n,

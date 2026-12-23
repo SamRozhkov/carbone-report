@@ -2,6 +2,7 @@ import type { DatasourceBody, DatasourceDto, DatasourceKind } from '@carbone-rep
 import {
   Alert,
   Button,
+  Checkbox,
   Dialog,
   NumberInput,
   RadioGroup,
@@ -20,7 +21,8 @@ import { GeneralError } from '../../components/GeneralError';
 
 type SslMode = DatasourceBody['sslMode'];
 
-const defaultPort = (kind: DatasourceKind) => (kind === 'mssql' ? 1433 : 5432);
+const defaultPort = (kind: DatasourceKind) =>
+  kind === 'trino' ? 8080 : kind === 'mssql' ? 1433 : 5432;
 
 export function DatasourceDialog({
   open,
@@ -40,24 +42,40 @@ export function DatasourceDialog({
     host: datasource?.host ?? '',
     port: (datasource?.port ?? defaultPort(datasource?.kind ?? 'postgresql')) as number | null,
     database: datasource?.database ?? '',
+    catalog: datasource?.catalog ?? '',
+    schema: datasource?.schema ?? '',
     username: datasource?.username ?? '',
     password: '',
     sslMode: (datasource?.sslMode ?? 'disable') as SslMode,
     sslCa: datasource?.sslCa ?? '',
   });
+  const [clearPassword, setClearPassword] = useState(false);
   // Пустой порт не подменяем значением по умолчанию: при сохранении — ошибка у поля, запрос не уходит (§22.5).
   const [portMissing, setPortMissing] = useState(false);
   const body = (): DatasourceBody => {
-    const { password, sslCa, port, ...rest } = form;
+    const { password, sslCa, port } = form;
     // withPort не пускает сюда без порта
     if (port === null) throw new Error(t('admin:dsDialog.portRequired'));
-    if (form.kind === 'trino') throw new Error('Trino form is not available');
-    const base = {
-      ...rest,
+    const common = {
       kind: form.kind,
+      name: form.name,
+      host: form.host,
       port,
+      username: form.username,
+      sslMode: form.sslMode,
       sslCa: form.sslMode === 'verify' && sslCa.trim() ? sslCa : null,
     };
+    if (form.kind === 'trino') {
+      const base = {
+        ...common,
+        kind: 'trino' as const,
+        catalog: form.catalog,
+        ...(form.schema.trim() ? { schema: form.schema } : {}),
+      };
+      if (clearPassword) return { ...base, password: null };
+      return password ? { ...base, password } : base;
+    }
+    const base = { ...common, kind: form.kind, database: form.database };
     return password ? { ...base, password } : base;
   };
   const withPort = (action: () => void) => () => {
@@ -68,22 +86,26 @@ export function DatasourceDialog({
     action();
   };
 
-  const savedOnly = editing && !form.password;
+  const savedOnly = editing && form.kind !== 'trino' && !form.password;
   const connDirty =
     !!datasource &&
     (form.kind !== datasource.kind ||
       form.host !== datasource.host ||
       form.port !== datasource.port ||
-      form.database !== datasource.database ||
+      form.database !== (datasource.database ?? '') ||
+      form.catalog !== (datasource.catalog ?? '') ||
+      form.schema !== (datasource.schema ?? '') ||
       form.username !== datasource.username ||
       form.sslMode !== datasource.sslMode ||
       (form.sslMode === 'verify' ? form.sslCa : '') !== (datasource.sslCa ?? ''));
   const test = useMutation({
-    // Без нового пароля у существующего источника проверяем сохранённые параметры.
-    mutationFn: () =>
-      editing && !form.password
-        ? api.datasources.testSaved(datasource!.id)
-        : api.datasources.test(body()),
+    mutationFn: () => {
+      if (editing && savedOnly) return api.datasources.testSaved(datasource!.id);
+      if (editing && form.kind === 'trino') {
+        return api.datasources.testSaved(datasource!.id, body());
+      }
+      return api.datasources.test(body());
+    },
   });
   const save = useMutation({
     mutationFn: () =>
@@ -110,7 +132,10 @@ export function DatasourceDialog({
     }));
   };
   const errors = fieldErrors(save.error);
-  const text = (k: 'name' | 'host' | 'database' | 'username', label: string) => (
+  const text = (
+    k: 'name' | 'host' | 'database' | 'catalog' | 'schema' | 'username',
+    label: string,
+  ) => (
     <Field label={label} error={errors[k]}>
       <TextInput
         value={form[k]}
@@ -136,6 +161,7 @@ export function DatasourceDialog({
               options={[
                 { value: 'postgresql', content: 'PostgreSQL' },
                 { value: 'mssql', content: 'Microsoft SQL Server' },
+                { value: 'trino', content: 'Trino' },
               ]}
               onUpdate={([v]) => v && changeKind(v as DatasourceKind)}
               width="max"
@@ -159,17 +185,43 @@ export function DatasourceDialog({
               controlProps={{ 'aria-label': t('admin:dsDialog.port') }}
             />
           </Field>
-          {text('database', t('admin:dsDialog.database'))}
+          {form.kind === 'trino' ? (
+            <>
+              {text('catalog', t('admin:dsDialog.catalog'))}
+              {text('schema', t('admin:dsDialog.schema'))}
+            </>
+          ) : (
+            text('database', t('admin:dsDialog.database'))
+          )}
           {text('username', t('admin:datasources.dbUser'))}
-          <Field label={t('admin:field.password')} error={errors.password}>
+          <Field
+            label={
+              form.kind === 'trino'
+                ? t('admin:dsDialog.passwordOptional')
+                : t('admin:field.password')
+            }
+            error={errors.password}
+          >
             <TextInput
               type="password"
               value={form.password}
               onUpdate={(v) => set('password', v)}
               placeholder={editing ? t('admin:field.keepPassword') : ''}
+              disabled={form.kind === 'trino' && clearPassword}
               controlProps={{ 'aria-label': t('admin:field.password') }}
             />
           </Field>
+          {editing && form.kind === 'trino' && (
+            <Checkbox
+              checked={clearPassword}
+              onUpdate={(checked) => {
+                test.reset();
+                save.reset();
+                setClearPassword(checked);
+              }}
+              content={t('admin:dsDialog.clearPassword')}
+            />
+          )}
           <Field label="SSL" error={errors.sslMode} group>
             <RadioGroup
               direction="vertical"
@@ -225,6 +277,8 @@ export function DatasourceDialog({
               'host',
               'port',
               'database',
+              'catalog',
+              'schema',
               'username',
               'password',
               'sslMode',

@@ -72,6 +72,13 @@ describe.each(MODULES)('содержание справки: %s', (locale, { HEL
       expect(s.examples.length, s.id).toBeGreaterThan(0);
   });
 
+  it('описывает Trino, порт 8080 и множественный параметр IN (:param)', () => {
+    const totals = HELP_SECTIONS.find((s) => s.id === 'totals')!.intro.join('\n');
+    expect(totals).toContain('Trino');
+    expect(totals).toContain('8080');
+    expect(totals).toContain('IN (:param)');
+  });
+
   it('раздел «Электронная подпись» идёт после PDF и называет место под штамп и страницу подписи', () => {
     const ids = HELP_SECTIONS.map((s) => s.id);
     expect(ids.indexOf('signature')).toBe(ids.indexOf('pdf') + 1);

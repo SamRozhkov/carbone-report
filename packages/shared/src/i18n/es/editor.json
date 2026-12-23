@@ -221,7 +221,7 @@
   },
   "params": {
     "hintMultiple": "«{{label}}» es de selección múltiple: compare con = any(:{{name}})",
-    "hintMultipleMssql": "«{{label}}» es de selección múltiple: compare con IN (:{{name}})",
+    "hintMultipleIn": "«{{label}}» es de selección múltiple: compare con IN (:{{name}})",
     "hintSingle": "«{{label}}» es un valor único: compare con = :{{name}}",
     "check": "Comprobar",
     "checkAria": "Comprobar: parámetro {{n}}",

@@ -501,13 +501,16 @@ describe('ParamsTab', () => {
     ).toBeInTheDocument();
   });
 
-  it('anyHints: для MSSQL множественный параметр сравнивается через IN (:имя)', () => {
-    const d = (name: string) =>
-      ({ id: 0, name, label: name, type: 'query', multiple: true, sql: '' }) as never;
-    expect(anyHints('where c = :m', [d('m')], 'mssql')).toEqual([
-      '«m» — множественный выбор: сравнивайте через IN (:m)',
-    ]);
-  });
+  it.each(['mssql', 'trino'] as const)(
+    'anyHints: для %s множественный параметр сравнивается через IN (:имя)',
+    (kind) => {
+      const d = (name: string) =>
+        ({ id: 0, name, label: name, type: 'query', multiple: true, sql: '' }) as never;
+      expect(anyHints('where c = :m', [d('m')], kind)).toEqual([
+        '«m» — множественный выбор: сравнивайте через IN (:m)',
+      ]);
+    },
+  );
 
   it('anyHints: комментарии, массивные формы, дубликаты имён и не-query параметры без подсказки', () => {
     const d = (name: string, over: object = {}) =>

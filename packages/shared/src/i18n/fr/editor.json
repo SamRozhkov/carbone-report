@@ -221,7 +221,7 @@
   },
   "params": {
     "hintMultiple": "« {{label}} » est à choix multiple : comparez avec = any(:{{name}})",
-    "hintMultipleMssql": "« {{label}} » est à choix multiple : comparez avec IN (:{{name}})",
+    "hintMultipleIn": "« {{label}} » est à choix multiple : comparez avec IN (:{{name}})",
     "hintSingle": "« {{label}} » est une valeur unique : comparez avec = :{{name}}",
     "check": "Vérifier",
     "checkAria": "Vérifier : paramètre {{n}}",

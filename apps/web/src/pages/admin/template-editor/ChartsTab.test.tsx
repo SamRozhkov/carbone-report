@@ -30,7 +30,7 @@ const props = {
   onPreviewData: () => {},
   datasources: [
     { id: 'd1', name: 'Основная БД', kind: 'postgresql' as const },
-    { id: 'd2', name: 'Склад', kind: 'mssql' as const },
+    { id: 'd2', name: 'Склад', kind: 'trino' as const },
   ],
 };
 const RUN = {

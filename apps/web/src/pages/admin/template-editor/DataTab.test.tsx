@@ -57,6 +57,35 @@ describe('DataTab', () => {
     expect((calls[0]!.body as { datasourceId: string }[])[0]!.datasourceId).toBe('d2');
   });
 
+  it('DataTab: выбор Trino сохраняет datasourceId в смешанном списке источников', async () => {
+    const { calls } = mockApi([
+      {
+        method: 'PUT',
+        path: '/api/templates/t1/queries',
+        handler: ({ body }) => ({ body: { ...t, queries: body } }),
+      },
+    ]);
+    renderWithProviders(
+      <DataTab
+        {...props}
+        datasources={[...props.datasources, { id: 'd3', name: 'Trino TPCH', kind: 'trino' }]}
+      />,
+    );
+    const datasource = await screen.findByRole('combobox', { name: 'Подключение' });
+    await pickOption(datasource, 'Trino TPCH');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить запросы' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toEqual([
+      { key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd3' },
+      {
+        key: 'orders',
+        mode: 'list',
+        sql: 'select id from orders limit :limit',
+        datasourceId: 'd2',
+      },
+    ]);
+  });
+
   it('DataTab: новый запрос — с подключением шаблона', async () => {
     const { calls } = mockApi([
       {

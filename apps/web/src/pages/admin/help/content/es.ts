@@ -530,7 +530,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       'Los totales, los subtotales y la numeración también se pueden hacer en la plantilla: consulte la sección «Totales y numeración». Los grupos con subtotales también se construyen en la plantilla (`:set` + `aggSum`). SQL hace falta donde la plantilla no basta: filtrar con una condición O y ordenar de forma descendente; en conjuntos muy grandes (decenas de miles de filas), los totales con un filtro entre corchetes se calculan más rápido en SQL.',
       'Los números de PostgreSQL (`numeric`, `bigint`) llegan a los datos como números, `date` como una cadena YYYY-MM-DD y `json` como objetos y arrays.',
-      'El administrador elige el tipo al crear el origen de datos: PostgreSQL (puerto 5432) o Microsoft SQL Server (puerto 1433, autenticación con usuario y contraseña de SQL Server). Ambos disponen de los mismos modos SSL/TLS. Un parámetro múltiple se escribe como `= any(:param)` en PostgreSQL y como `IN (:param)` en Microsoft SQL Server.',
+      'El administrador elige el tipo al crear el origen de datos: PostgreSQL (puerto 5432), Microsoft SQL Server (puerto 1433, autenticación con usuario y contraseña de SQL Server) o Trino (puerto 8080, catálogo, esquema opcional y contraseña opcional). Todos disponen de los mismos modos SSL/TLS. Un parámetro múltiple se escribe como `= any(:param)` en PostgreSQL y como `IN (:param)` en Microsoft SQL Server y Trino. Al editar Trino, una contraseña en blanco conserva la actual; la casilla independiente la elimina explícitamente.',
     ],
     examples: [
       {

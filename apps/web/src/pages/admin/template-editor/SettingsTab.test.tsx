@@ -24,6 +24,28 @@ describe('SettingsTab', () => {
     ).toBeInTheDocument();
   });
 
+  it('выбор Trino сохраняет datasourceId подключения по умолчанию', async () => {
+    const { calls } = mockApi([
+      { path: '/api/datasources/options', body: [] },
+      {
+        method: 'PATCH',
+        path: '/api/templates/t1',
+        handler: ({ body }) => ({ body: { ...t, ...(body as object) } }),
+      },
+    ]);
+    renderWithProviders(
+      <SettingsTab
+        datasources={[...datasources, { id: 'd3', name: 'Trino TPCH', kind: 'trino' }]}
+        template={t}
+      />,
+    );
+    const datasource = await screen.findByRole('combobox', { name: 'Подключение по умолчанию' });
+    await pickOption(datasource, 'Trino TPCH');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ datasourceId: 'd3' });
+  });
+
   it('сохраняет название и описание', async () => {
     const { calls } = mockApi([
       {

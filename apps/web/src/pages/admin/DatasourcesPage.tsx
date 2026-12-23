@@ -48,7 +48,10 @@ export function DatasourcesPage() {
     {
       id: 'address',
       name: t('admin:datasources.address'),
-      template: (d) => `${d.host}:${d.port}/${d.database}`,
+      template: (d) =>
+        d.kind === 'trino'
+          ? `${d.host}:${d.port}/${d.catalog}${d.schema ? `/${d.schema}` : ''}`
+          : `${d.host}:${d.port}/${d.database}`,
     },
     { id: 'username', name: t('admin:datasources.dbUser'), template: (d) => d.username },
     {

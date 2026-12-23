@@ -27,6 +27,14 @@ function iterator(pages: QueryResult[]) {
   };
 }
 
+function assertTrino484TableMetadata(statement: string): void {
+  if (!statement.includes('information_schema.tables')) return;
+  const projection = /^EXECUTE IMMEDIATE 'SELECT ([\s\S]*?) FROM /.exec(statement)?.[1];
+  if (projection?.split(',').some((column) => column.trim() === 'comment')) {
+    throw new Error('Trino 484 information_schema.tables has no comment column');
+  }
+}
+
 function fakeTrino(respond: Respond) {
   const queries: Query[] = [];
   const client = {
@@ -34,6 +42,7 @@ function fakeTrino(respond: Respond) {
       queries.push(query);
       if (query.query.startsWith('START TRANSACTION')) return iterator([{ id: 'start' }]);
       if (query.query === 'ROLLBACK') return iterator([{ id: 'rollback' }]);
+      assertTrino484TableMetadata(query.query);
       const result = respond(query.query, query);
       if (result === 'hang') {
         return new Promise<never>((_resolve, reject) => {
@@ -86,6 +95,15 @@ const catalogQueries = (fake: ReturnType<typeof fakeTrino>) =>
   fake.queries.filter((query) => query.query.includes('information_schema'));
 
 describe('Trino introspection', () => {
+  it('uses table_comment from the Trino 484 TABLES metadata contract', async () => {
+    const fake = fakeTrino(() => [page(tableColumns, [['tiny', 'nation', 'BASE TABLE', 'Нации']])]);
+
+    const result = await run(fake, (session) => session.listTables());
+
+    expect(result.tables[0]).toMatchObject({ name: 'nation', comment: 'Нации' });
+    expect(catalogQueries(fake)[0]!.query).toContain('table_comment AS comment');
+  });
+
   it('lists tables and views with the configured schema first and searches names and comments', async () => {
     const fake = fakeTrino((statement) => {
       if (statement.includes('information_schema.tables')) {

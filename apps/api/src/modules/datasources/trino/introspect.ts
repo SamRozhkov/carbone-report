@@ -43,7 +43,7 @@ export async function listTables(
 ): Promise<SchemaTableList> {
   const rows = await queryRows<TableRow>(
     run,
-    `SELECT table_schema AS schema, table_name AS name, table_type AS kind, comment
+    `SELECT table_schema AS schema, table_name AS name, table_type AS kind, table_comment AS comment
      FROM ${tableRelation(connection)}
      WHERE table_catalog = :catalog
        AND table_schema <> 'information_schema'
@@ -80,7 +80,7 @@ export async function describeTable(
   const name = dot > 0 ? ref.slice(dot + 1) : ref;
   const tables = await queryRows<TableRow>(
     run,
-    `SELECT table_schema AS schema, table_name AS name, table_type AS kind, comment
+    `SELECT table_schema AS schema, table_name AS name, table_type AS kind, table_comment AS comment
      FROM ${tableRelation(connection)}
      WHERE table_catalog = :catalog
        AND table_schema = COALESCE(:schema, table_schema)

@@ -339,4 +339,172 @@ describe('Trino statement protocol', () => {
     expect(server.requests).toHaveLength(0);
     trino.close();
   });
+
+  it('caps query_max_run_time by the existing deadline', async () => {
+    const server = await mockTrino((_req, res) => json(res, { id: 'query-1' }));
+    const trino = Trino.create({ server: server.url });
+
+    await runTrinoStatement(trino, 'SELECT 1', {
+      timeoutMs: 1000,
+      deadline: new Deadline(35, () => 1000),
+    });
+
+    expect(server.requests[0]?.headers['x-trino-session']).toBe('query_max_run_time=35ms');
+    trino.close();
+  });
+
+  it('retries a failed next-page GET without duplicating rows', async () => {
+    let pageAttempts = 0;
+    const server = await mockTrino((req, res) => {
+      if (req.method === 'POST') {
+        json(res, { id: 'query-1', nextUri: `${server.url}/next/1` });
+        return;
+      }
+      pageAttempts += 1;
+      if (pageAttempts === 1) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      json(res, { id: 'query-1', data: [[1]] });
+    });
+    const trino = Trino.create({ server: server.url });
+
+    const pages = await runTrinoStatement(trino, 'SELECT 1', {
+      timeoutMs: 1000,
+      sleep: async () => {},
+    });
+
+    expect(pageAttempts).toBe(2);
+    expect(pages.flatMap((page) => page.data ?? [])).toEqual([[1]]);
+    trino.close();
+  });
+
+  it('honors an HTTP-date Retry-After header', async () => {
+    const now = Date.parse('2026-12-23T12:00:00.000Z');
+    const delays: number[] = [];
+    let attempts = 0;
+    const server = await mockTrino((_req, res) => {
+      attempts += 1;
+      if (attempts === 1) {
+        res.writeHead(429, { 'retry-after': 'Wed, 23 Dec 2026 12:00:02 GMT' });
+        res.end();
+        return;
+      }
+      json(res, { id: 'query-1' });
+    });
+    const trino = Trino.create({ server: server.url });
+
+    await runTrinoStatement(trino, 'SELECT 1', {
+      timeoutMs: 5000,
+      now: () => now,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(delays).toEqual([2000]);
+    trino.close();
+  });
+
+  it('aborts a timed-out page and deletes the latest nextUri with independent cleanup', async () => {
+    const controller = new AbortController();
+    const server = await mockTrino((req, res) => {
+      if (req.method === 'POST') {
+        json(res, { id: 'query-1', nextUri: `${server.url}/next/1` });
+      } else if (req.url === '/next/1' && req.method === 'GET') {
+        json(res, { id: 'query-1', data: [[1]], nextUri: `${server.url}/next/2` });
+      } else if (req.url === '/next/2' && req.method === 'GET') {
+        controller.abort();
+      } else if (req.method === 'DELETE') {
+        res.writeHead(204);
+        res.end();
+      }
+    });
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT slow', {
+      timeoutMs: 1000,
+      signal: controller.signal,
+      cancelTimeoutMs: 100,
+    }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(server.requests.map((request) => [request.method, request.url])).toContainEqual([
+      'DELETE',
+      '/next/2',
+    ]);
+    trino.close();
+  });
+
+  it('tracks the latest nextUri across empty intermediate pages', async () => {
+    const controller = new AbortController();
+    const server = await mockTrino((req, res) => {
+      if (req.method === 'POST') {
+        json(res, { id: 'query-1', nextUri: `${server.url}/next/1` });
+      } else if (req.method === 'GET' && req.url === '/next/1') {
+        json(res, { id: 'query-1', nextUri: `${server.url}/next/2` });
+      } else if (req.method === 'GET' && req.url === '/next/2') {
+        controller.abort();
+      } else if (req.method === 'DELETE') {
+        res.writeHead(204);
+        res.end();
+      }
+    });
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT slow', {
+      timeoutMs: 1000,
+      signal: controller.signal,
+      cancelTimeoutMs: 100,
+    }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(server.requests.map((request) => [request.method, request.url])).toContainEqual([
+      'DELETE',
+      '/next/2',
+    ]);
+    expect(server.requests.map((request) => [request.method, request.url])).not.toContainEqual([
+      'DELETE',
+      '/next/1',
+    ]);
+    trino.close();
+  });
+
+  it('does not claim a server-side cancel when the first response never arrives', async () => {
+    const controller = new AbortController();
+    const server = await mockTrino(() => controller.abort());
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT slow', {
+      timeoutMs: 1000,
+      signal: controller.signal,
+      cancelTimeoutMs: 20,
+    }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(server.requests.map((request) => request.method)).toEqual(['POST']);
+    trino.close();
+  });
+
+  it('maps the server EXCEEDED_TIME_LIMIT failure to TIMEOUT', async () => {
+    const server = await mockTrino((_req, res) =>
+      json(res, {
+        id: 'query-1',
+        error: {
+          message: 'Query exceeded the configured time limit',
+          errorCode: 2,
+          errorName: 'EXCEEDED_TIME_LIMIT',
+          errorType: 'INSUFFICIENT_RESOURCES',
+          failureInfo: { type: 'Error', message: 'timeout', suppressed: [], stack: [] },
+        },
+      }),
+    );
+    const trino = Trino.create({ server: server.url });
+
+    const error = await runTrinoStatement(trino, 'SELECT slow').catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    trino.close();
+  });
 });

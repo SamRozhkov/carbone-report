@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@trinodb/trino-js-client@1.0.0':
-    hash: 5ab5527259ce3297b74bf9eba5b30fa0d0ed31309e77b5457ee23113e631e1a3
+    hash: 7b26ddb2e7796f2e70b5f96d5f684fdfb82a514bcfa58fae253df6df93fa0e73
     path: patches/@trinodb__trino-js-client@1.0.0.patch
 
 importers:
@@ -75,7 +75,7 @@ importers:
         version: 4.13.0
       '@trinodb/trino-js-client':
         specifier: 1.0.0
-        version: 1.0.0(patch_hash=5ab5527259ce3297b74bf9eba5b30fa0d0ed31309e77b5457ee23113e631e1a3)
+        version: 1.0.0(patch_hash=7b26ddb2e7796f2e70b5f96d5f684fdfb82a514bcfa58fae253df6df93fa0e73)
       argon2:
         specifier: ^0.45.1
         version: 0.45.1
@@ -5998,7 +5998,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.2
 
-  '@trinodb/trino-js-client@1.0.0(patch_hash=5ab5527259ce3297b74bf9eba5b30fa0d0ed31309e77b5457ee23113e631e1a3)':
+  '@trinodb/trino-js-client@1.0.0(patch_hash=7b26ddb2e7796f2e70b5f96d5f684fdfb82a514bcfa58fae253df6df93fa0e73)':
     dependencies:
       axios: 1.19.0
     transitivePeerDependencies:

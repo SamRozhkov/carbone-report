@@ -4,6 +4,7 @@ import { AppError } from '../../../lib/errors';
 import type { TrinoDatasourceConnection } from '../adapter';
 import { certErrorMessage } from '../postgresql/connection';
 import { redactTrinoSecrets, runTrinoStatement, trinoSecrets, type TrinoClient } from './protocol';
+import { trinoJsonReviver } from './values';
 
 export type TrinoConnection = Omit<TrinoDatasourceConnection, 'kind' | 'database'>;
 export type TrinoClientFactory = (connection: TrinoConnection) => TrinoClient;
@@ -13,6 +14,7 @@ export function trinoConnectionOptions(connection: TrinoConnection): ConnectionO
   return {
     server: `${scheme}://${connection.host}:${connection.port}`,
     source: 'carbone-reports',
+    parseReviver: trinoJsonReviver,
     catalog: connection.catalog,
     schema: connection.schema,
     auth:

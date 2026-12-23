@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 572b2818afbe682dd48d76511d3c617b02b40509..b09dc0bb578989216b8c261de02656bbfc8a00a0 100644
+index 572b2818afbe682dd48d76511d3c617b02b40509..6dcc90d80a43ff2c0331837e2b95e004420fef3e 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -32,6 +32,7 @@ export type ConnectionOptions = {
@@ -10,15 +10,16 @@ index 572b2818afbe682dd48d76511d3c617b02b40509..b09dc0bb578989216b8c261de02656bb
  };
  export type QueryStage = {
      stageId: string;
-@@ -114,6 +115,7 @@ export type Query = {
+@@ -114,6 +115,8 @@ export type Query = {
      session?: Session;
      extraCredential?: ExtraCredential;
      extraHeaders?: RequestHeaders;
 +    signal?: AbortSignal;
++    pageByPage?: boolean;
  };
  declare class Client {
      private readonly clientConfig;
-@@ -144,6 +146,8 @@ declare class Client {
+@@ -144,6 +147,8 @@ declare class Client {
       * @returns The result of the query.
       */
      cancel(queryId: string): Promise<QueryResult>;
@@ -27,17 +28,19 @@ index 572b2818afbe682dd48d76511d3c617b02b40509..b09dc0bb578989216b8c261de02656bb
  }
  export declare class Iterator<T> implements AsyncIterableIterator<T> {
      private readonly iter;
-@@ -174,7 +178,8 @@ export declare class Iterator<T> implements AsyncIterableIterator<T> {
+@@ -174,7 +179,10 @@ export declare class Iterator<T> implements AsyncIterableIterator<T> {
  export declare class QueryIterator implements AsyncIterableIterator<QueryResult> {
      private readonly client;
      private queryResult;
 -    constructor(client: Client, queryResult: QueryResult);
 +    private readonly signal;
-+    constructor(client: Client, queryResult: QueryResult, signal?: AbortSignal);
++    private readonly pageByPage;
++    private initial;
++    constructor(client: Client, queryResult: QueryResult, signal?: AbortSignal, pageByPage?: boolean);
      [Symbol.asyncIterator](): AsyncIterableIterator<QueryResult>;
      /**
       * It returns true if the queryResult object has a nextUri property, and false otherwise
-@@ -213,5 +218,7 @@ export declare class Trino {
+@@ -213,5 +221,7 @@ export declare class Trino {
       * @returns The result of the query.
       */
      cancel(queryId: string): Promise<QueryResult>;
@@ -46,7 +49,7 @@ index 572b2818afbe682dd48d76511d3c617b02b40509..b09dc0bb578989216b8c261de02656bb
  }
  export {};
 diff --git a/dist/index.js b/dist/index.js
-index 6b038143be37baf8ff12f0df5732f5378ac2c2ed..ac2ad1c4307966075eb4b2b02c86b0db7777101e 100644
+index 6b038143be37baf8ff12f0df5732f5378ac2c2ed..4a5ff2e8c15c3d7392a10894d5e6fcfa70641a50 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -74,6 +74,9 @@ const TRINO_SET_SESSION_HEADER = TRINO_HEADER_PREFIX + 'Set-Session';
@@ -88,7 +91,7 @@ index 6b038143be37baf8ff12f0df5732f5378ac2c2ed..ac2ad1c4307966075eb4b2b02c86b0db
 +                signal: req.signal,
              };
 -            return this.request(requestConfig).then(result => new Iterator(new QueryIterator(this, result)));
-+            return this.request(requestConfig).then(result => new Iterator(new QueryIterator(this, result, req.signal)));
++            return this.request(requestConfig).then(result => new Iterator(new QueryIterator(this, result, req.signal, req.pageByPage)));
          });
      }
      /**
@@ -107,27 +110,42 @@ index 6b038143be37baf8ff12f0df5732f5378ac2c2ed..ac2ad1c4307966075eb4b2b02c86b0db
  }
  class Iterator {
      constructor(iter) {
-@@ -274,9 +294,10 @@ exports.Iterator = Iterator;
+@@ -274,9 +294,12 @@ exports.Iterator = Iterator;
   * Iterator for the query result data.
   */
  class QueryIterator {
 -    constructor(client, queryResult) {
-+    constructor(client, queryResult, signal) {
++    constructor(client, queryResult, signal, pageByPage) {
          this.client = client;
          this.queryResult = queryResult;
 +        this.signal = signal;
++        this.pageByPage = pageByPage;
++        this.initial = true;
      }
      [Symbol.asyncIterator]() {
          return this;
-@@ -301,6 +322,7 @@ class QueryIterator {
+@@ -296,14 +319,19 @@ class QueryIterator {
+     next() {
+         return __awaiter(this, void 0, void 0, function* () {
+             var _a;
++            if (this.pageByPage && this.initial) {
++                this.initial = false;
++                return Promise.resolve({ value: this.queryResult, done: !this.hasNext() });
++            }
+             if (!this.hasNext()) {
+                 return Promise.resolve({ value: this.queryResult, done: true });
              }
              this.queryResult = yield this.client.request({
                  url: this.queryResult.nextUri,
 +                signal: this.signal,
              });
              const data = (_a = this.queryResult.data) !== null && _a !== void 0 ? _a : [];
-             if (data.length === 0) {
-@@ -353,5 +375,13 @@ class Trino {
+-            if (data.length === 0) {
++            if (data.length === 0 && !this.pageByPage) {
+                 if (this.hasNext()) {
+                     return this.next();
+                 }
+@@ -353,5 +381,13 @@ class Trino {
              return this.client.cancel(queryId);
          });
      }

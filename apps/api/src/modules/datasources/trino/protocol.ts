@@ -13,9 +13,18 @@ export interface TrinoStatementOptions {
   secrets?: readonly string[];
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  maxRows?: number;
+  cancelTimeoutMs?: number;
 }
 
-class TrinoSqlError extends Error {}
+class TrinoSqlError extends Error {
+  constructor(
+    message: string,
+    readonly errorName: string,
+  ) {
+    super(message);
+  }
+}
 
 export function redactTrinoSecrets(message: string, secrets: readonly string[] = []): string {
   let safe = message;
@@ -99,9 +108,10 @@ export async function runTrinoStatement(
   const timeoutMs = options.timeoutMs ?? 5000;
   deadline?.check();
   const effectiveMs = deadline ? deadline.cap(timeoutMs) : timeoutMs;
-  const end = Date.now() + effectiveMs;
+  const end = now() + effectiveMs;
   const controller = new AbortController();
   let timedOut = false;
+  let latestNextUri: string | undefined;
   const abort = () => controller.abort();
   options.signal?.addEventListener('abort', abort, { once: true });
   if (options.signal?.aborted) controller.abort();
@@ -113,7 +123,7 @@ export async function runTrinoStatement(
     Math.max(1, Math.floor(effectiveMs)),
   );
 
-  const remaining = () => Math.min(deadline?.remaining() ?? Infinity, end - Date.now());
+  const remaining = () => Math.min(deadline?.remaining() ?? Infinity, end - now());
   const check = () => {
     if (controller.signal.aborted || remaining() <= 0) throw reportTimeout();
     deadline?.check();
@@ -142,26 +152,69 @@ export async function runTrinoStatement(
       }
     }
   };
+  const cancelLatest = async () => {
+    controller.abort();
+    if (!latestNextUri) return;
+    const cleanup = new AbortController();
+    let cleanupTimer: NodeJS.Timeout | undefined;
+    const bounded = new Promise<void>((resolve) => {
+      cleanupTimer = setTimeout(
+        () => {
+          cleanup.abort();
+          resolve();
+        },
+        Math.max(1, Math.floor(options.cancelTimeoutMs ?? 1000)),
+      );
+    });
+    try {
+      await Promise.race([
+        Promise.resolve()
+          .then(() => client.cancelUri(latestNextUri!, cleanup.signal))
+          .catch(() => {}),
+        bounded,
+      ]);
+    } finally {
+      if (cleanupTimer) clearTimeout(cleanupTimer);
+    }
+  };
 
   try {
-    const query: Query =
-      typeof statement === 'string'
-        ? { query: statement, signal: controller.signal }
-        : { ...statement, signal: controller.signal };
+    const base: Query = typeof statement === 'string' ? { query: statement } : statement;
+    const query: Query = {
+      ...base,
+      session: { ...base.session, query_max_run_time: `${effectiveMs}ms` },
+      signal: controller.signal,
+      pageByPage: true,
+    };
     const iterator = await retry(() => client.query(query));
     const pages: QueryResult[] = [];
+    let rowCount = 0;
     for (;;) {
       const result = await retry(() => iterator.next());
       const page = result.value;
-      if (page.error) throw new TrinoSqlError(page.error.message);
+      latestNextUri = page.nextUri;
+      if (page.error) throw new TrinoSqlError(page.error.message, page.error.errorName);
       if (result.done) {
         if (pages.at(-1) !== page) pages.push(page);
         return pages;
       }
       pages.push(page);
+      rowCount += page.data?.length ?? 0;
+      if (options.maxRows !== undefined && rowCount >= options.maxRows) {
+        await cancelLatest();
+        return pages;
+      }
     }
   } catch (error) {
-    if (timedOut || controller.signal.aborted) throw reportTimeout();
+    if (
+      timedOut ||
+      controller.signal.aborted ||
+      (error instanceof AppError && error.code === 'TIMEOUT') ||
+      (error instanceof TrinoSqlError && error.errorName === 'EXCEEDED_TIME_LIMIT')
+    ) {
+      await cancelLatest();
+      throw reportTimeout();
+    }
     throw mapError(error, options);
   } finally {
     clearTimeout(timer);

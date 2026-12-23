@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Trino, type QueryResult } from '@trinodb/trino-js-client';
-import { AppError } from '../../../lib/errors';
+import { AppError, text } from '../../../lib/errors';
 import type { TrinoDatasourceConnection } from '../adapter';
 import { createTrinoAdapter } from './index';
 import { withTrinoReadOnly } from './session';
@@ -21,7 +21,11 @@ type MockServer = {
 
 const servers: http.Server[] = [];
 
-function json(res: ServerResponse, body: QueryResult, headers: Record<string, string> = {}): void {
+function json(
+  res: ServerResponse,
+  body: QueryResult | Record<string, unknown>,
+  headers: Record<string, string> = {},
+): void {
   res.writeHead(200, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 }
@@ -290,5 +294,220 @@ describe('Trino read-only transaction lifecycle', () => {
 
     expect(Date.now() - started).toBeLessThan(500);
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Trino execute and draft session', () => {
+  const what = text('sql.check');
+
+  function controlStatement(req: RequestRecord, res: ServerResponse): boolean {
+    if (req.body.startsWith('START TRANSACTION')) {
+      json(res, { id: 'start' }, { 'x-trino-started-transaction-id': 'tx-1' });
+      return true;
+    }
+    if (req.body === 'ROLLBACK') {
+      json(res, { id: 'rollback' }, { 'x-trino-clear-transaction-id': 'true' });
+      return true;
+    }
+    return false;
+  }
+
+  it('reads pages in order and returns all rows when the limit is not exceeded', async () => {
+    let base = '';
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      if (req.method === 'POST') {
+        json(res, {
+          id: 'query-1',
+          columns: [{ name: 'n', type: 'integer' }],
+          nextUri: `${base}/next/1`,
+        });
+      } else if (req.url === '/next/1') {
+        json(res, { id: 'query-1', data: [[1], [2]], nextUri: `${base}/next/2` });
+      } else {
+        json(res, { id: 'query-1', data: [[3]] });
+      }
+    });
+    base = `http://${server.connection.host}:${server.connection.port}`;
+
+    const result = await withTrinoReadOnly(server.connection, 'Reporting', 1000, (session) =>
+      session.execute({ what, sql: 'SELECT n FROM numbers', params: {}, limit: 10 }),
+    );
+
+    expect(result).toEqual({
+      columns: ['n'],
+      rows: [{ n: 1 }, { n: 2 }, { n: 3 }],
+      truncated: false,
+    });
+    expect(server.requests.some((request) => request.method === 'DELETE')).toBe(false);
+  });
+
+  it('stops after limit + 1 rows, truncates, and deletes the latest nextUri', async () => {
+    let base = '';
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      if (req.method === 'POST') {
+        json(res, {
+          id: 'query-1',
+          columns: [{ name: 'n', type: 'integer' }],
+          nextUri: `${base}/next/1`,
+        });
+      } else if (req.url === '/next/1' && req.method === 'GET') {
+        json(res, { id: 'query-1', data: [[1], [2], [3]], nextUri: `${base}/next/2` });
+      } else if (req.method === 'DELETE') {
+        res.writeHead(204);
+        res.end();
+      }
+    });
+    base = `http://${server.connection.host}:${server.connection.port}`;
+
+    const result = await withTrinoReadOnly(server.connection, 'Reporting', 1000, (session) =>
+      session.execute({ what, sql: 'SELECT n FROM numbers', params: {}, limit: 2 }),
+    );
+
+    expect(result).toEqual({ columns: ['n'], rows: [{ n: 1 }, { n: 2 }], truncated: true });
+    expect(
+      server.requests
+        .map((request) => [request.method, request.url])
+        .filter(([method]) => method === 'DELETE'),
+    ).toEqual([['DELETE', '/next/2']]);
+    expect(
+      server.requests.some((request) => request.method === 'GET' && request.url === '/next/2'),
+    ).toBe(false);
+  });
+
+  it('returns TIMEOUT and allows the next clean session to succeed', async () => {
+    let base = '';
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      if (req.method === 'DELETE') {
+        res.writeHead(204);
+        res.end();
+      } else if (req.method === 'POST' && req.body.includes('SELECT slow')) {
+        json(res, { id: 'slow', nextUri: `${base}/next/slow` });
+      } else if (req.method === 'GET' && req.url === '/next/slow') {
+        return;
+      } else if (req.method === 'POST') {
+        json(res, { id: 'fast', columns: [{ name: 'n', type: 'integer' }], data: [[7]] });
+      }
+    });
+    base = `http://${server.connection.host}:${server.connection.port}`;
+
+    const error = await withTrinoReadOnly(server.connection, 'Reporting', 20, (session) =>
+      session.execute({ what, sql: 'SELECT slow', params: {}, limit: 10 }),
+    ).catch((e: unknown) => e);
+    const next = await withTrinoReadOnly(server.connection, 'Reporting', 1000, (session) =>
+      session.execute({ what, sql: 'SELECT 7 AS n', params: {}, limit: 10 }),
+    );
+
+    expect(error).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(next.rows).toEqual([{ n: 7 }]);
+  });
+
+  it('surfaces execution SQL errors without hiding them as cancellation', async () => {
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      json(res, sqlError('Column is missing'));
+    });
+
+    const error = await withTrinoReadOnly(server.connection, 'Reporting', 1000, (session) =>
+      session.execute({ what, sql: 'SELECT missing', params: {}, limit: 10 }),
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({ code: 'SQL_ERROR', status: 400 });
+    expect(JSON.stringify([(error as AppError).message, (error as AppError).internal])).toContain(
+      'Column is missing',
+    );
+  });
+
+  it('preserves an unsafe BIGINT through the real client JSON parser', async () => {
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        '{"id":"query-1","columns":[{"name":"big","type":"bigint","typeSignature":{"rawType":"bigint","arguments":[]}}],"data":[[9007199254740993]]}',
+      );
+    });
+
+    const result = await withTrinoReadOnly(server.connection, 'Reporting', 1000, (session) =>
+      session.execute({ what, sql: 'SELECT big', params: {}, limit: 10 }),
+    );
+
+    expect(result.rows).toEqual([{ big: '9007199254740993' }]);
+  });
+
+  it('uses LIMIT 0/1 drafts with NULL params and returns only probe shape', async () => {
+    const columns = [
+      {
+        name: 'items',
+        type: 'array(row(id varchar,n integer))',
+        typeSignature: {
+          rawType: 'array',
+          arguments: [
+            {
+              kind: 'TYPE',
+              value: {
+                rawType: 'row',
+                arguments: [
+                  {
+                    kind: 'NAMED_TYPE',
+                    value: { name: 'id', typeSignature: { rawType: 'varchar', arguments: [] } },
+                  },
+                  {
+                    kind: 'NAMED_TYPE',
+                    value: { name: 'n', typeSignature: { rawType: 'integer', arguments: [] } },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const server = await mockTrino((req, res) => {
+      if (controlStatement(req, res)) return;
+      json(
+        res,
+        req.body.includes('LIMIT 0')
+          ? { id: 'check', columns }
+          : { id: 'probe', columns, data: [[[['secret-id', 42]]]] },
+      );
+    });
+
+    const result = await withTrinoReadOnly(
+      server.connection,
+      'Reporting',
+      1000,
+      async (session) => ({
+        check: await session.check({ sql: 'SELECT ARRAY[ROW(:id, :n)] AS items;', locale: 'en' }),
+        probe: await session.probe({ sql: 'SELECT ARRAY[ROW(:id, :n)] AS items;', locale: 'en' }),
+      }),
+    );
+
+    expect(result.check).toEqual({
+      ok: true,
+      columns: [{ name: 'items', type: 'array(row(id varchar,n integer))' }],
+    });
+    expect(result.probe).toEqual({
+      ok: true,
+      sampled: true,
+      nested: [
+        {
+          column: 'items',
+          columns: [
+            { name: 'id', type: 'text' },
+            { name: 'n', type: 'number' },
+          ],
+        },
+      ],
+    });
+    expect(JSON.stringify(result.probe)).not.toContain('secret-id');
+    expect(JSON.stringify(result.probe)).not.toContain('42');
+    const drafts = server.requests.filter((request) => request.body.includes('EXECUTE IMMEDIATE'));
+    expect(drafts.map((request) => request.body)).toEqual([
+      "EXECUTE IMMEDIATE 'SELECT * FROM (\nSELECT ARRAY[ROW(?, ?)] AS items\n) q LIMIT 0' USING NULL, NULL",
+      "EXECUTE IMMEDIATE 'SELECT * FROM (\nSELECT ARRAY[ROW(?, ?)] AS items\n) q LIMIT 1' USING NULL, NULL",
+    ]);
   });
 });

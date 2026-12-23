@@ -277,6 +277,52 @@ describe('Datasource: kind', () => {
     expect(DatasourceBody.parse({ ...base, kind: 'mssql' }).kind).toBe('mssql');
   });
 
+  it('Trino требует catalog и username, но не database/password', () => {
+    const trino = {
+      kind: 'trino',
+      name: 'Trino',
+      host: 'coordinator',
+      port: 8080,
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+      sslMode: 'disable',
+    };
+    expect(DatasourceBody.parse(trino)).toMatchObject({
+      kind: 'trino',
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+    });
+    expect(DatasourceBody.parse(trino)).not.toHaveProperty('database');
+    expect(DatasourceBody.safeParse({ ...trino, catalog: undefined }).success).toBe(false);
+    expect(DatasourceBody.safeParse({ ...trino, username: undefined }).success).toBe(false);
+  });
+
+  it('Trino принимает отсутствующий, null и непустой password, но не пустую строку', () => {
+    const trino = {
+      kind: 'trino',
+      name: 'Trino',
+      host: 'coordinator',
+      port: 8080,
+      catalog: 'tpch',
+      username: 'reader',
+      sslMode: 'disable',
+    };
+    expect(DatasourceBody.safeParse(trino).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: null }).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: 'secret' }).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: '' }).success).toBe(false);
+  });
+
+  it.each(['postgresql', 'mssql'])(
+    '%s сохраняет required database и запрещает password null',
+    (kind) => {
+      expect(DatasourceBody.safeParse({ ...base, kind, database: undefined }).success).toBe(false);
+      expect(DatasourceBody.safeParse({ ...base, kind, password: null }).success).toBe(false);
+    },
+  );
+
   it('DTO и option содержат kind', () => {
     expect(
       DatasourceDto.parse({
@@ -290,6 +336,29 @@ describe('Datasource: kind', () => {
     expect(DatasourceOption.parse({ id: crypto.randomUUID(), name: 'n', kind: 'mssql' }).kind).toBe(
       'mssql',
     );
+    expect(DatasourceOption.parse({ id: crypto.randomUUID(), name: 'n', kind: 'trino' }).kind).toBe(
+      'trino',
+    );
+  });
+
+  it('Trino DTO возвращает catalog/schema и никогда не возвращает password', () => {
+    const dto = DatasourceDto.parse({
+      name: 'Trino',
+      kind: 'trino',
+      host: 'coordinator',
+      port: 8080,
+      database: null,
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+      password: 'secret',
+      sslMode: 'disable',
+      sslCa: null,
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+    });
+    expect(dto).toMatchObject({ kind: 'trino', database: null, catalog: 'tpch', schema: 'tiny' });
+    expect(dto).not.toHaveProperty('password');
   });
 
   it('отклоняет неизвестный kind', () => {

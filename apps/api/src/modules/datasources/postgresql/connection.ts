@@ -2,9 +2,9 @@ import type { SslMode } from '@carbone-reports/shared';
 import type { Locale } from '@carbone-reports/shared/i18n';
 import pg from 'pg';
 import { translateMsg } from '../../../lib/errors';
-import type { DatasourceConnection } from '../adapter';
+import type { PostgresqlDatasourceConnection } from '../adapter';
 
-export type PostgresqlConnection = Omit<DatasourceConnection, 'kind'>;
+export type PostgresqlConnection = Omit<PostgresqlDatasourceConnection, 'kind'>;
 
 const OID = { INT8: 20, NUMERIC: 1700, DATE: 1082 } as const;
 

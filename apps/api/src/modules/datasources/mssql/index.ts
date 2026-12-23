@@ -1,9 +1,9 @@
 import sql from 'mssql';
-import type { DatasourceConnection, SourceAdapter } from '../adapter';
+import type { MssqlDatasourceConnection, SourceAdapter } from '../adapter';
 import { mssqlPoolConfig, testMssqlConnection } from './connection';
 import { withMssqlReadOnly, type MssqlPoolLike } from './session';
 
-export function createMssqlAdapter(connection: DatasourceConnection): SourceAdapter {
+export function createMssqlAdapter(connection: MssqlDatasourceConnection): SourceAdapter {
   const pool = new sql.ConnectionPool(mssqlPoolConfig(connection));
   pool.on('error', () => {});
   const sessions = pool as unknown as MssqlPoolLike;

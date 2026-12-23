@@ -14,10 +14,11 @@ import {
   type DatasourceRow,
 } from '../../db/schema';
 import type { AppDeps } from '../../deps';
-import { encryptSecret } from '../../lib/crypto';
+import { decryptSecret, encryptSecret } from '../../lib/crypto';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { AUTHOR_ROLES } from '../access/permissions';
 import type { Guards } from '../auth/guards';
+import type { DatasourceConnection } from './adapter';
 import { connParamsFromRow, createSourceAdapter } from './pools';
 
 export const toDatasourceDto = (r: DatasourceRow): DatasourceDto => ({
@@ -27,6 +28,8 @@ export const toDatasourceDto = (r: DatasourceRow): DatasourceDto => ({
   host: r.host,
   port: r.port,
   database: r.database,
+  catalog: r.catalog,
+  schema: r.schema,
   username: r.username,
   sslMode: r.sslMode,
   sslCa: r.sslCa,
@@ -55,10 +58,10 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
 
   app.post('/api/datasources', { ...pre, schema: { body: DatasourceBody } }, async (req, reply) => {
     const { password, ...rest } = req.body;
-    if (!password) throw badRequest('datasource.passwordRequired');
+    if (req.body.kind !== 'trino' && !password) throw badRequest('datasource.passwordRequired');
     const [row] = await deps.db
       .insert(datasources)
-      .values({ ...rest, passwordEnc: encryptSecret(password, key) })
+      .values({ ...rest, passwordEnc: password ? encryptSecret(password, key) : null })
       .returning();
     return reply.status(201).send(toDatasourceDto(row!));
   });
@@ -68,8 +71,22 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
     { ...pre, schema: { params: IdParams, body: DatasourceBody } },
     async (req) => {
       const { password, ...rest } = req.body;
-      const patch: Partial<DatasourceRow> = { ...rest };
-      if (password) patch.passwordEnc = encryptSecret(password, key);
+      if (req.body.kind !== 'trino' && password === undefined) {
+        const [existing] = await deps.db
+          .select({ passwordEnc: datasources.passwordEnc })
+          .from(datasources)
+          .where(eq(datasources.id, req.params.id));
+        if (!existing) throw notFound('datasource');
+        if (!existing.passwordEnc) throw badRequest('datasource.passwordRequired');
+      }
+      const patch: Partial<DatasourceRow> = {
+        ...rest,
+        ...(req.body.kind === 'trino'
+          ? { database: null, schema: req.body.schema ?? null }
+          : { catalog: null, schema: null }),
+      };
+      if (password !== undefined)
+        patch.passwordEnc = password === null ? null : encryptSecret(password, key);
       const [row] = await deps.db
         .update(datasources)
         .set(patch)
@@ -115,8 +132,14 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
   );
 
   app.post('/api/datasources/test', { ...pre, schema: { body: DatasourceBody } }, async (req) => {
-    if (!req.body.password) throw badRequest('datasource.passwordRequired');
-    const adapter = createSourceAdapter({ ...req.body, password: req.body.password });
+    let connection: DatasourceConnection;
+    if (req.body.kind === 'trino') {
+      connection = { ...req.body, password: req.body.password ?? undefined };
+    } else {
+      if (!req.body.password) throw badRequest('datasource.passwordRequired');
+      connection = { ...req.body, password: req.body.password };
+    }
+    const adapter = createSourceAdapter(connection);
     try {
       return await adapter.testConnection(req.locale);
     } finally {
@@ -124,14 +147,38 @@ export function registerDatasourceRoutes(app: App, deps: AppDeps, guards: Guards
     }
   });
 
-  app.post('/api/datasources/:id/test', { ...pre, schema: { params: IdParams } }, async (req) => {
-    const [row] = await deps.db.select().from(datasources).where(eq(datasources.id, req.params.id));
-    if (!row) throw notFound('datasource');
-    const adapter = createSourceAdapter(connParamsFromRow(row, key));
-    try {
-      return await adapter.testConnection(req.locale);
-    } finally {
-      await adapter.close();
-    }
-  });
+  app.post(
+    '/api/datasources/:id/test',
+    { ...pre, schema: { params: IdParams, body: DatasourceBody.nullish() } },
+    async (req) => {
+      const [row] = await deps.db
+        .select()
+        .from(datasources)
+        .where(eq(datasources.id, req.params.id));
+      if (!row) throw notFound('datasource');
+      let connection: DatasourceConnection;
+      if (!req.body) {
+        connection = connParamsFromRow(row, key);
+      } else {
+        const password =
+          req.body.password === undefined
+            ? row.passwordEnc
+              ? decryptSecret(row.passwordEnc, key)
+              : undefined
+            : (req.body.password ?? undefined);
+        if (req.body.kind === 'trino') {
+          connection = { ...req.body, password };
+        } else {
+          if (!password) throw badRequest('datasource.passwordRequired');
+          connection = { ...req.body, password };
+        }
+      }
+      const adapter = createSourceAdapter(connection);
+      try {
+        return await adapter.testConnection(req.locale);
+      } finally {
+        await adapter.close();
+      }
+    },
+  );
 }

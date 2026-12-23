@@ -10,16 +10,26 @@ import { createMssqlAdapter } from './mssql';
 import { createPostgresqlAdapter } from './postgresql';
 
 export function connParamsFromRow(row: DatasourceRow, key: Buffer): DatasourceConnection {
-  return {
-    kind: row.kind,
+  const base = {
     host: row.host,
     port: row.port,
-    database: row.database,
     username: row.username,
-    password: decryptSecret(row.passwordEnc, key),
     sslMode: row.sslMode,
     sslCa: row.sslCa,
   };
+  const password = row.passwordEnc ? decryptSecret(row.passwordEnc, key) : undefined;
+  if (row.kind === 'trino') {
+    if (!row.catalog) throw new Error('Trino datasource has no catalog');
+    return {
+      ...base,
+      kind: 'trino',
+      catalog: row.catalog,
+      schema: row.schema ?? undefined,
+      password,
+    };
+  }
+  if (!row.database || !password) throw new Error(`${row.kind} datasource is incomplete`);
+  return { ...base, kind: row.kind, database: row.database, password };
 }
 
 export function createSourceAdapter(connection: DatasourceConnection): SourceAdapter {

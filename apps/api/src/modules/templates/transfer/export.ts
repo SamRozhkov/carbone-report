@@ -304,7 +304,7 @@ async function runExport(
               name: ds.name,
               host: ds.host,
               port: ds.port,
-              database: ds.database,
+              ...(ds.database === null ? {} : { database: ds.database }),
               username: ds.username,
               sslMode: ds.sslMode,
             }
@@ -318,7 +318,7 @@ async function runExport(
                       name: d.name,
                       host: d.host,
                       port: d.port,
-                      database: d.database,
+                      ...(d.database === null ? {} : { database: d.database }),
                       username: d.username,
                       sslMode: d.sslMode,
                     }

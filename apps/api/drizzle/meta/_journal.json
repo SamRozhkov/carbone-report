@@ -148,6 +148,13 @@
       "when": 1797911207009,
       "tag": "0020_datasource_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798023734249,
+      "tag": "0021_trino_datasource",
+      "breakpoints": true
     }
   ]
 }

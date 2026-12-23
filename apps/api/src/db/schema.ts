@@ -106,14 +106,26 @@ export const datasources = pgTable(
     name: text('name').notNull(),
     host: text('host').notNull(),
     port: integer('port').notNull(),
-    database: text('database').notNull(),
+    database: text('database'),
     username: text('username').notNull(),
-    passwordEnc: text('password_enc').notNull(),
+    passwordEnc: text('password_enc'),
+    catalog: text('catalog'),
+    schema: text('schema'),
     sslMode: text('ssl_mode').$type<SslMode>().notNull().default('disable'),
     sslCa: text('ssl_ca'),
     createdAt: createdAt(),
   },
-  (t) => [check('datasources_kind_check', sql`${t.kind} in ('postgresql', 'mssql')`)],
+  (t) => [
+    check('datasources_kind_check', sql`${t.kind} in ('postgresql', 'mssql', 'trino')`),
+    check(
+      'datasources_relational_config_check',
+      sql`${t.kind} not in ('postgresql', 'mssql') or (${t.database} is not null and ${t.passwordEnc} is not null and ${t.catalog} is null and ${t.schema} is null)`,
+    ),
+    check(
+      'datasources_trino_config_check',
+      sql`${t.kind} <> 'trino' or (${t.catalog} is not null and ${t.database} is null)`,
+    ),
+  ],
 );
 
 export const groups = pgTable(

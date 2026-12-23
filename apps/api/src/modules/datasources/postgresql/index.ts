@@ -1,9 +1,9 @@
 import pg from 'pg';
-import type { SourceAdapter, DatasourceConnection } from '../adapter';
+import type { PostgresqlDatasourceConnection, SourceAdapter } from '../adapter';
 import { poolConfig, testConnection } from './connection';
 import { withPostgresqlReadOnly } from './session';
 
-export function createPostgresqlAdapter(connection: DatasourceConnection): SourceAdapter {
+export function createPostgresqlAdapter(connection: PostgresqlDatasourceConnection): SourceAdapter {
   const pool = new pg.Pool(poolConfig(connection));
   // Ошибки простаивающих соединений не должны ронять процесс.
   pool.on('error', () => {});

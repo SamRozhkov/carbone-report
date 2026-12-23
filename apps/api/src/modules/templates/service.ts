@@ -97,7 +97,7 @@ export function assertDatasourceSqlReadOnly(
   kind: DatasourceKind,
   what: Msg,
 ): void {
-  const result = checkReadOnlySql(sqlText, kind);
+  const result = checkReadOnlySql(sqlText, kind === 'trino' ? 'generic' : kind);
   if (!result.ok) throw badRequest('sql.notReadOnly', { what, found: result.found });
 }
 

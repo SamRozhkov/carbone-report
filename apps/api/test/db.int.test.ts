@@ -13,6 +13,72 @@ beforeAll(async () => {
 });
 afterAll(() => t.close());
 
+async function expectTrinoDatasourceChecks(db: ReturnType<typeof createDb>['db']) {
+  const columns = await db.execute<{ column_name: string; is_nullable: 'YES' | 'NO' }>(
+    sql`select column_name, is_nullable from information_schema.columns
+        where table_schema = 'public' and table_name = 'datasources'
+          and column_name in ('database', 'password_enc', 'catalog', 'schema')`,
+  );
+  expect(Object.fromEntries(columns.rows.map((c) => [c.column_name, c.is_nullable]))).toEqual({
+    database: 'YES',
+    password_enc: 'YES',
+    catalog: 'YES',
+    schema: 'YES',
+  });
+
+  const [trino] = (
+    await db.execute<{
+      kind: string;
+      database: string | null;
+      password_enc: string | null;
+      catalog: string | null;
+      schema: string | null;
+    }>(
+      sql`insert into datasources (kind, name, host, port, username, catalog, schema)
+          values ('trino', 'trino-ok', 'coordinator', 8080, 'reader', 'tpch', 'tiny')
+          returning kind, database, password_enc, catalog, schema`,
+    )
+  ).rows;
+  expect(trino).toEqual({
+    kind: 'trino',
+    database: null,
+    password_enc: null,
+    catalog: 'tpch',
+    schema: 'tiny',
+  });
+
+  await expect(
+    db.execute(
+      sql`insert into datasources (kind, name, host, port, username, password_enc)
+          values ('postgresql', 'pg-no-database', 'h', 5432, 'u', 'x')`,
+    ),
+  ).rejects.toThrow();
+  await expect(
+    db.execute(
+      sql`insert into datasources (kind, name, host, port, database, username)
+          values ('mssql', 'mssql-no-password', 'h', 1433, 'd', 'u')`,
+    ),
+  ).rejects.toThrow();
+  await expect(
+    db.execute(
+      sql`insert into datasources (kind, name, host, port, database, username, password_enc, catalog)
+          values ('postgresql', 'pg-with-catalog', 'h', 5432, 'd', 'u', 'x', 'tpch')`,
+    ),
+  ).rejects.toThrow();
+  await expect(
+    db.execute(
+      sql`insert into datasources (kind, name, host, port, username)
+          values ('trino', 'trino-no-catalog', 'coordinator', 8080, 'reader')`,
+    ),
+  ).rejects.toThrow();
+  await expect(
+    db.execute(
+      sql`insert into datasources (kind, name, host, port, database, username, catalog)
+          values ('trino', 'trino-with-database', 'coordinator', 8080, 'd', 'reader', 'tpch')`,
+    ),
+  ).rejects.toThrow();
+}
+
 describe('база данных', () => {
   it('миграции создали все таблицы', async () => {
     const r = await t.deps.db.execute<{ table_name: string }>(
@@ -33,6 +99,9 @@ describe('база данных', () => {
   it('GET /api/health работает', async () => {
     const res = await t.app.inject({ method: 'GET', url: '/api/health' });
     expect(res.json()).toEqual({ status: 'ok' });
+  });
+  it('fresh install поддерживает Trino и сохраняет conditional checks', async () => {
+    await expectTrinoDatasourceChecks(t.deps.db);
   });
 });
 
@@ -271,6 +340,88 @@ describe('миграция 0019_assistant', () => {
           sql`select count(*)::int as n from information_schema.tables where table_schema = 'public' and table_name = 'assistant_settings'`,
         );
         expect(r.rows[0]!.n).toBe(1);
+      } finally {
+        await pool.end();
+      }
+    } finally {
+      await rm(before, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('миграция 0021_trino_datasource', () => {
+  it('журнал содержит 0021 после 0020', async () => {
+    const journal = JSON.parse(
+      await readFile(join(import.meta.dirname, '../drizzle/meta/_journal.json'), 'utf8'),
+    ) as { entries: { tag: string; when: number }[] };
+    const previous = journal.entries.find((entry) => entry.tag === '0020_datasource_kind');
+    const current = journal.entries.find((entry) => entry.tag === '0021_trino_datasource');
+    expect(current).toBeDefined();
+    expect(current!.when).toBeGreaterThan(previous!.when);
+  });
+
+  it('upgrade 0020 сохраняет строки и добавляет Trino columns/checks', async () => {
+    const dir = join(import.meta.dirname, '../drizzle');
+    const before = await mkdtemp(join(tmpdir(), 'cr-mig-'));
+    try {
+      await cp(dir, before, { recursive: true });
+      const journalPath = join(before, 'meta/_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries = journal.entries.filter((entry) => entry.tag < '0021_');
+      await writeFile(journalPath, JSON.stringify(journal));
+
+      const url = await createTestDatabase();
+      const { db, pool } = createDb(url);
+      try {
+        await migrate(db, { migrationsFolder: before });
+        await db.execute(
+          sql`insert into datasources (kind, name, host, port, database, username, password_enc)
+              values
+                ('postgresql', 'pg-existing', 'pg-host', 5432, 'reports', 'pg-user', 'pg-secret'),
+                ('mssql', 'mssql-existing', 'mssql-host', 1433, 'analytics', 'mssql-user', 'mssql-secret')`,
+        );
+
+        await migrate(db, { migrationsFolder: dir });
+
+        const rows = await db.execute<{
+          name: string;
+          kind: string;
+          host: string;
+          port: number;
+          database: string;
+          username: string;
+          password_enc: string;
+          catalog: string | null;
+          schema: string | null;
+        }>(sql`select name, kind, host, port, database, username, password_enc, catalog, schema
+                from datasources order by name`);
+        expect(rows.rows).toEqual([
+          {
+            name: 'mssql-existing',
+            kind: 'mssql',
+            host: 'mssql-host',
+            port: 1433,
+            database: 'analytics',
+            username: 'mssql-user',
+            password_enc: 'mssql-secret',
+            catalog: null,
+            schema: null,
+          },
+          {
+            name: 'pg-existing',
+            kind: 'postgresql',
+            host: 'pg-host',
+            port: 5432,
+            database: 'reports',
+            username: 'pg-user',
+            password_enc: 'pg-secret',
+            catalog: null,
+            schema: null,
+          },
+        ]);
+        await expectTrinoDatasourceChecks(db);
       } finally {
         await pool.end();
       }

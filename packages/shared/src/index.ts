@@ -345,20 +345,16 @@ export type GroupIdsBody = z.infer<typeof GroupIdsBody>;
 export const SslMode = z.enum(['disable', 'require', 'verify']);
 export type SslMode = z.infer<typeof SslMode>;
 
-export const DatasourceKind = z.enum(['postgresql', 'mssql']);
+export const DatasourceKind = z.enum(['postgresql', 'mssql', 'trino']);
 export type DatasourceKind = z.infer<typeof DatasourceKind>;
 
 const PEM_CERT = '-----BEGIN CERTIFICATE-----';
 
-const DatasourceFields = z.object({
-  kind: DatasourceKind.default('postgresql'),
+const DatasourceCommonFields = {
   name: z.string().trim().min(1),
   host: z.string().trim().min(1),
   port: z.number().int().min(1).max(65535),
-  database: z.string().trim().min(1),
   username: z.string().trim().min(1),
-  /** При обновлении: undefined — пароль не меняется. */
-  password: z.string().optional(),
   /** Обязателен: без значения по умолчанию, чтобы старый клиент с `ssl: true` не откатился на disable. */
   sslMode: SslMode,
   /** CA-сертификат (PEM) для режима verify; null — системные корневые сертификаты. */
@@ -368,28 +364,55 @@ const DatasourceFields = z.object({
     .nullable()
     .default(null)
     .transform((v) => (v ? v : null)),
+};
+
+const RelationalDatasourceFields = z.object({
+  ...DatasourceCommonFields,
+  kind: z.enum(['postgresql', 'mssql']).default('postgresql'),
+  database: z.string().trim().min(1),
+  /** При обновлении: undefined — пароль не меняется. */
+  password: z.string().min(1).optional(),
 });
 
-export const DatasourceBody = DatasourceFields.superRefine((d, ctx) => {
-  if (d.sslCa === null) return;
-  if (d.sslMode !== 'verify') {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['sslCa'],
-      message: 'v:datasource.caOnlyVerify',
-    });
-  } else if (!d.sslCa.includes(PEM_CERT)) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['sslCa'],
-      message: 'v:datasource.pemExpected',
-    });
-  }
+const TrinoDatasourceFields = z.object({
+  ...DatasourceCommonFields,
+  kind: z.literal('trino'),
+  catalog: z.string().trim().min(1),
+  schema: z.string().trim().min(1).optional(),
+  /** undefined — сохранить, null — удалить, непустая строка — заменить. */
+  password: z.string().min(1).nullable().optional(),
 });
+
+export const DatasourceBody = z
+  .discriminatedUnion('kind', [RelationalDatasourceFields, TrinoDatasourceFields])
+  .superRefine((d, ctx) => {
+    if (d.sslCa === null) return;
+    if (d.sslMode !== 'verify') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sslCa'],
+        message: 'v:datasource.caOnlyVerify',
+      });
+    } else if (!d.sslCa.includes(PEM_CERT)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sslCa'],
+        message: 'v:datasource.pemExpected',
+      });
+    }
+  });
 export type DatasourceBody = z.input<typeof DatasourceBody>;
 
-export const DatasourceDto = DatasourceFields.omit({ password: true }).extend({
+export const DatasourceDto = z.object({
   kind: DatasourceKind,
+  name: DatasourceCommonFields.name,
+  host: DatasourceCommonFields.host,
+  port: DatasourceCommonFields.port,
+  database: z.string().nullable(),
+  catalog: z.string().nullable().optional(),
+  schema: z.string().nullable().optional(),
+  username: DatasourceCommonFields.username,
+  sslMode: SslMode,
   sslCa: z.string().nullable(),
   id: z.string(),
   createdAt: z.string(),

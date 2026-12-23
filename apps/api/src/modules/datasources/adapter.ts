@@ -11,16 +11,36 @@ import type { Locale } from '@carbone-reports/shared/i18n';
 import type { Deadline } from '../../lib/deadline';
 import type { Msg } from '../../lib/errors';
 
-export interface DatasourceConnection {
-  kind: DatasourceKind;
+interface DatasourceConnectionBase {
   host: string;
   port: number;
-  database: string;
   username: string;
-  password: string;
   sslMode: SslMode;
   sslCa: string | null;
 }
+
+export type PostgresqlDatasourceConnection = DatasourceConnectionBase & {
+  kind: 'postgresql';
+  database: string;
+  password: string;
+};
+
+export type MssqlDatasourceConnection = DatasourceConnectionBase & {
+  kind: 'mssql';
+  database: string;
+  password: string;
+};
+
+export type TrinoDatasourceConnection = DatasourceConnectionBase & {
+  kind: 'trino';
+  database?: null;
+  password?: string;
+  catalog: string;
+  schema?: string;
+};
+
+export type DatasourceConnection =
+  PostgresqlDatasourceConnection | MssqlDatasourceConnection | TrinoDatasourceConnection;
 
 export interface SourceExecuteRequest {
   what: Msg;

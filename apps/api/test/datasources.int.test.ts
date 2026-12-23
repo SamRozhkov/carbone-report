@@ -26,6 +26,32 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 const body = () => ({ name: 'Склад', ...src, sslMode: 'disable' });
+const trinoBody = () => ({
+  kind: 'trino',
+  name: 'Trino',
+  host: 'coordinator',
+  port: 8080,
+  catalog: 'tpch',
+  schema: 'tiny',
+  username: 'reader',
+  sslMode: 'disable',
+});
+
+async function savedPassword(id: string): Promise<string | null> {
+  const [row] = await t.deps.db.select().from(datasources).where(eq(datasources.id, id));
+  return row?.passwordEnc ? decryptSecret(row.passwordEnc, t.deps.config.encryptionKey) : null;
+}
+
+async function createTrino(password?: string): Promise<string> {
+  const response = await t.app.inject({
+    method: 'POST',
+    url: '/api/datasources',
+    headers: { cookie: admin },
+    payload: { ...trinoBody(), ...(password === undefined ? {} : { password }) },
+  });
+  expect(response.statusCode, response.body).toBe(201);
+  return response.json().id;
+}
 
 async function querySource(id: string, sql: string) {
   const { adapter, name } = await t.deps.sources.get(id);
@@ -84,7 +110,137 @@ describe('datasources', () => {
     expect(options.json()).toEqual([{ id: r.json().id, name: 'Склад', kind: 'postgresql' }]);
     const [row] = await t.deps.db.select().from(datasources).where(eq(datasources.id, r.json().id));
     expect(row!.passwordEnc).not.toBe(src.password);
-    expect(decryptSecret(row!.passwordEnc, t.deps.config.encryptionKey)).toBe(src.password);
+    expect(decryptSecret(row!.passwordEnc!, t.deps.config.encryptionKey)).toBe(src.password);
+  });
+
+  it('создаёт Trino без database/password и возвращает catalog/schema без секрета', async () => {
+    const response = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: trinoBody(),
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json()).toMatchObject({
+      kind: 'trino',
+      database: null,
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+    });
+    expect(response.json()).not.toHaveProperty('password');
+    expect(response.json()).not.toHaveProperty('passwordEnc');
+    expect(await savedPassword(response.json().id)).toBeNull();
+  });
+
+  it('PATCH Trino без password сохраняет сохранённый пароль', async () => {
+    const id = await createTrino('initial');
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...trinoBody(), name: 'Trino renamed' },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ name: 'Trino renamed', catalog: 'tpch' });
+    expect(await savedPassword(id)).toBe('initial');
+  });
+
+  it('PATCH Trino с непустым password заменяет сохранённый пароль', async () => {
+    const id = await createTrino('initial');
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...trinoBody(), password: 'replacement' },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await savedPassword(id)).toBe('replacement');
+  });
+
+  it('PATCH Trino с password null удаляет сохранённый пароль', async () => {
+    const id = await createTrino('initial');
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...trinoBody(), password: null },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).not.toHaveProperty('password');
+    expect(await savedPassword(id)).toBeNull();
+  });
+
+  it('PATCH Trino без schema очищает optional schema', async () => {
+    const id = await createTrino('initial');
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...trinoBody(), schema: undefined },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().schema).toBeNull();
+  });
+
+  it('смена PostgreSQL на Trino очищает database и сохраняет пароль', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: body(),
+    });
+    const id = created.json().id;
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: trinoBody(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ kind: 'trino', database: null, catalog: 'tpch' });
+    expect(await savedPassword(id)).toBe(src.password);
+  });
+
+  it('смена Trino на PostgreSQL очищает catalog/schema и сохраняет пароль', async () => {
+    const id = await createTrino('initial');
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...body(), password: undefined },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      kind: 'postgresql',
+      database: src.database,
+      catalog: null,
+      schema: null,
+    });
+    expect(await savedPassword(id)).toBe('initial');
+  });
+
+  it('смена Trino без пароля на PostgreSQL требует пароль', async () => {
+    const id = await createTrino();
+    const response = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/datasources/${id}`,
+      headers: { cookie: admin },
+      payload: { ...body(), password: undefined },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it.each(['postgresql', 'mssql'])('POST %s с password null отклоняется', async (kind) => {
+    const response = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: { ...body(), kind, password: null },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('VALIDATION');
   });
 
   it('проверка соединения: успешная и с неверным паролем', async () => {
@@ -156,6 +312,65 @@ describe('datasources', () => {
       headers: { cookie: admin },
     });
     expect(test.json()).toEqual({ ok: true });
+  });
+
+  it('test изменённого saved connection без password использует новые поля и сохранённый пароль', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: body(),
+    });
+    const id = created.json().id;
+    const { password: _, ...withoutPassword } = body();
+    const response = await t.app.inject({
+      method: 'POST',
+      url: `/api/datasources/${id}/test`,
+      headers: { cookie: admin },
+      payload: { ...withoutPassword, database: 'modified_missing_database' },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().ok).toBe(false);
+    expect(response.json().message).toMatch(/modified_missing_database/);
+    expect(await savedPassword(id)).toBe(src.password);
+  });
+
+  it('test изменённого saved connection с password использует замену, не сохраняя её', async () => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: body(),
+    });
+    const id = created.json().id;
+    const response = await t.app.inject({
+      method: 'POST',
+      url: `/api/datasources/${id}/test`,
+      headers: { cookie: admin },
+      payload: { ...body(), password: 'wrong' },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().ok).toBe(false);
+    expect(response.json().message).toMatch(/password|парол/i);
+    expect(await savedPassword(id)).toBe(src.password);
+  });
+
+  it.each(['postgresql', 'mssql'])('test saved %s с password null отклоняется', async (kind) => {
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/datasources',
+      headers: { cookie: admin },
+      payload: { ...body(), kind },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const response = await t.app.inject({
+      method: 'POST',
+      url: `/api/datasources/${created.json().id}/test`,
+      headers: { cookie: admin },
+      payload: { ...body(), kind, password: null },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('VALIDATION');
   });
 
   it('PATCH с новым паролем сбрасывает закэшированный пул', async () => {

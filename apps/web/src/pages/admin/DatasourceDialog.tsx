@@ -51,8 +51,10 @@ export function DatasourceDialog({
     const { password, sslCa, port, ...rest } = form;
     // withPort не пускает сюда без порта
     if (port === null) throw new Error(t('admin:dsDialog.portRequired'));
+    if (form.kind === 'trino') throw new Error('Trino form is not available');
     const base = {
       ...rest,
+      kind: form.kind,
       port,
       sslCa: form.sslMode === 'verify' && sslCa.trim() ? sslCa : null,
     };

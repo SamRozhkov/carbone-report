@@ -1,9 +1,9 @@
 import type { Locale } from '@carbone-reports/shared/i18n';
 import sql from 'mssql';
 import { certErrorMessage } from '../postgresql/connection';
-import type { DatasourceConnection } from '../adapter';
+import type { MssqlDatasourceConnection } from '../adapter';
 
-export type MssqlConnection = Omit<DatasourceConnection, 'kind'>;
+export type MssqlConnection = Omit<MssqlDatasourceConnection, 'kind'>;
 export type MssqlPoolFactory = (config: sql.config) => sql.ConnectionPool;
 
 export function redactMssqlSecrets(message: string, secrets: readonly string[] = []): string {

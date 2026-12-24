@@ -6,6 +6,9 @@
     "user": "Benutzer"
   },
   "nav": {
+    "work": "Arbeit",
+    "constructor": "Vorlageneditor",
+    "administration": "Verwaltung",
     "reports": "Berichte",
     "history": "Verlauf",
     "signature": "Meine Signatur",

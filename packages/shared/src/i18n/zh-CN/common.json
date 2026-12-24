@@ -6,6 +6,9 @@
     "user": "用户"
   },
   "nav": {
+    "work": "工作",
+    "constructor": "模板设计",
+    "administration": "管理",
     "reports": "报表",
     "history": "历史记录",
     "signature": "我的签名",

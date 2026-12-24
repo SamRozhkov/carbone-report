@@ -6,6 +6,9 @@
     "user": "Utilisateur"
   },
   "nav": {
+    "work": "Travail",
+    "constructor": "Concepteur",
+    "administration": "Administration",
     "reports": "Rapports",
     "history": "Historique",
     "signature": "Ma signature",

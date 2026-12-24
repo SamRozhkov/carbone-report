@@ -6,6 +6,9 @@
     "user": "Пользователь"
   },
   "nav": {
+    "work": "Работа",
+    "constructor": "Конструктор",
+    "administration": "Администрирование",
     "reports": "Отчёты",
     "history": "История",
     "signature": "Моя подпись",

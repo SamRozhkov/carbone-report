@@ -6,6 +6,9 @@
     "user": "User"
   },
   "nav": {
+    "work": "Work",
+    "constructor": "Template builder",
+    "administration": "Administration",
     "reports": "Reports",
     "history": "History",
     "signature": "My signature",

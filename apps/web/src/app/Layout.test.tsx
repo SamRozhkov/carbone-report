@@ -1,5 +1,5 @@
 import type { Role } from '@carbone-reports/shared';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { changeLocale } from '../i18n';
@@ -38,6 +38,14 @@ const MENU: Record<Role, string[]> = {
   user: [],
 };
 
+function expectButtonOrder(names: string[]) {
+  const buttons = names.map((name) => screen.getByRole('button', { name }));
+  buttons.reduce((previous, current) => {
+    expect(previous.compareDocumentPosition(current)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    return current;
+  });
+}
+
 describe('permissionsOf', () => {
   it.each([
     ['admin', { isAdmin: true, canAuthor: true, canManageAccess: true }],
@@ -60,6 +68,164 @@ describe('Layout: меню по ролям (§43.5)', () => {
       if (MENU[role].includes(title)) expect(screen.getByText(title)).toBeInTheDocument();
       else expect(screen.queryByText(title)).not.toBeInTheDocument();
     }
+  });
+});
+
+describe('Layout: сгруппированная навигация', () => {
+  it('admin видит три группы и все пункты в рабочем порядке', async () => {
+    mockApi([
+      { path: '/api/auth/me', body: { ...meAs('admin').body, features: { backups: true } } },
+      { path: '/api/templates', body: [] },
+    ]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Работа' })).toBeInTheDocument();
+    expectButtonOrder([
+      'Работа',
+      'Отчёты',
+      'История',
+      'Моя подпись',
+      'Конструктор',
+      'Шаблоны',
+      'Источники данных',
+      'Администрирование',
+      'Пользователи',
+      'Группы',
+      'Категории',
+      'Доступ к отчётам',
+      'Бэкапы',
+    ]);
+  });
+
+  it('user видит только непустую группу «Работа»', async () => {
+    mockApi([meAs('user'), { path: '/api/templates', body: [] }]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Работа' })).toBeInTheDocument();
+    expectButtonOrder(['Работа', 'Отчёты', 'История', 'Моя подпись']);
+    expect(screen.queryByRole('button', { name: 'Конструктор' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Администрирование' })).not.toBeInTheDocument();
+  });
+
+  it('editor видит доступную часть «Конструктора» без admin-only пунктов', async () => {
+    mockApi([meAs('editor'), { path: '/api/templates', body: [] }]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Конструктор' })).toBeInTheDocument();
+    expectButtonOrder(['Работа', 'Конструктор', 'Шаблоны']);
+    expect(screen.queryByRole('button', { name: 'Администрирование' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Источники данных' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Пользователи' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Справка по шаблонам' })).toBeInTheDocument();
+  });
+
+  it('access_manager видит только свою группу администрирования', async () => {
+    mockApi([meAs('access_manager'), { path: '/api/templates', body: [] }]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Администрирование' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Конструктор' })).not.toBeInTheDocument();
+    expectButtonOrder(['Работа', 'Администрирование', 'Группы', 'Категории', 'Доступ к отчётам']);
+    expect(screen.queryByRole('button', { name: 'Пользователи' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Бэкапы' })).not.toBeInTheDocument();
+  });
+
+  it('active route сохраняется, а «История» и «Отчёты» открываются одним кликом', async () => {
+    mockApi([
+      meAs('user'),
+      { path: '/api/templates', body: [] },
+      { path: '/api/runs', body: { items: [], total: 0 } },
+    ]);
+    const { router } = renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Работа' })).toBeInTheDocument();
+    const reports = screen.getByRole('button', { name: 'Отчёты' });
+    const history = screen.getByRole('button', { name: 'История' });
+    expect(reports).toHaveClass(/current/);
+    expect(history).not.toHaveClass(/current/);
+
+    await userEvent.click(history);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/history'));
+    expect(history).toHaveClass(/current/);
+    expect(reports).not.toHaveClass(/current/);
+
+    await userEvent.click(reports);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/reports'));
+    expect(reports).toHaveClass(/current/);
+  });
+
+  it('scroll и footer сохраняют все действия и маршруты', async () => {
+    mockApi([meAs('admin'), { path: '/api/templates', body: [] }]);
+    const { router } = renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Администрирование' })).toBeInTheDocument();
+    const scroll = document.querySelector('[class*="gn-aside-header__unified-menu-scroll"]');
+    const footer = document.querySelector('[class*="gn-aside-header__footer"]');
+    expect(scroll).toContainElement(screen.getByRole('button', { name: 'Работа' }));
+    expect(footer).not.toBeNull();
+    const footerScope = within(footer as HTMLElement);
+    for (const name of [
+      'Ассистент',
+      'Справка по шаблонам',
+      'Тёмная тема',
+      'Язык',
+      'admin',
+      'Выйти',
+      'Выйти везде',
+    ]) {
+      expect(footerScope.getByRole('button', { name })).toBeInTheDocument();
+    }
+    expect(footerScope.getByRole('button', { name: /^Версия / })).toBeInTheDocument();
+
+    await userEvent.click(footerScope.getByRole('button', { name: 'Справка по шаблонам' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/help'));
+    await userEvent.click(footerScope.getByRole('button', { name: 'Ассистент' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/assistant'));
+  });
+
+  it('theme и About остаются рабочими нижними действиями', async () => {
+    mockApi([
+      meAs('admin'),
+      { path: '/api/templates', body: [] },
+      { path: '/api/version', body: { version: 'test', commit: 'test', builtAt: 'test' } },
+    ]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Администрирование' })).toBeInTheDocument();
+    const footer = document.querySelector('[class*="gn-aside-header__footer"]');
+    const footerScope = within(footer as HTMLElement);
+    await userEvent.click(footerScope.getByRole('button', { name: 'Тёмная тема' }));
+    expect(await footerScope.findByRole('button', { name: 'Светлая тема' })).toBeInTheDocument();
+    await userEvent.click(footerScope.getByRole('button', { name: /^Версия / }));
+    expect(await screen.findByRole('dialog', { name: 'О программе' })).toBeInTheDocument();
+  });
+
+  it('compact сохраняет группы и нижние действия', async () => {
+    mockApi([meAs('admin'), { path: '/api/templates', body: [] }]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Администрирование' })).toBeInTheDocument();
+    const collapse = await screen.findByTitle('Свернуть');
+    fireEvent.click(collapse);
+    expect(await screen.findByTitle('Развернуть')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Выйти везде' })).toBeInTheDocument();
+  });
+
+  it('feature Assistant остаётся в нижней области и открывает панель', async () => {
+    mockApi([
+      {
+        path: '/api/auth/me',
+        body: { ...meAs('user').body, features: { assistant: true } },
+      },
+      { path: '/api/templates', body: [] },
+    ]);
+    renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Работа' })).toBeInTheDocument();
+    const footer = document.querySelector('[class*="gn-aside-header__footer"]');
+    expect(footer).not.toBeNull();
+    await userEvent.click(within(footer as HTMLElement).getByRole('button', { name: 'Ассистент' }));
+    expect(await screen.findByRole('complementary', { name: 'Ассистент' })).toBeInTheDocument();
   });
 });
 

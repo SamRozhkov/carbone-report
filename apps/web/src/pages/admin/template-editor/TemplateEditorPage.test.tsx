@@ -414,6 +414,47 @@ describe('TemplateEditorPage', () => {
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
 
+  it('AI query-карточка при активном чистом Params открывает Queries и применяется из очереди', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    let bridge: AssistantBridge | null = null;
+    function Probe() {
+      bridge = useAssistantBridge();
+      return null;
+    }
+    const { router } = renderWithProviders(
+      <AssistantBridgeProvider>
+        <TemplateEditorPage />
+        <Probe />
+      </AssistantBridgeProvider>,
+      { route: '/admin/templates/t1?tab=params', path: '/admin/templates/:id' },
+    );
+    expect(await screen.findByLabelText('Подпись параметра 1')).toBeVisible();
+    await waitFor(() => expect(bridge!.editor?.templateId).toBe('t1'));
+    const card = {
+      type: 'query' as const,
+      templateId: 't1',
+      templateName: 'Счёт',
+      key: 'items',
+      mode: 'list' as const,
+      sql: 'select * from items',
+      datasourceId: 'd1',
+      check: { ok: true as const, columns: [] },
+    };
+
+    await act(async () => {
+      expect(bridge!.apply(card)).toBe('opened');
+    });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Запросы' })).toBeChecked());
+    expect(router.state.location.search).toBe('?tab=data');
+    expect(await screen.findByRole('textbox', { name: 'Ключ запроса' })).toHaveValue('items');
+    expect(screen.getByLabelText('SQL')).toHaveValue('select * from items');
+    expect(bridge!.takePending('query')).toEqual([]);
+  });
+
   it('AI открывает data с локальными params, а data сохраняет текущий локальный выбор', async () => {
     mockApi([
       adminMe,

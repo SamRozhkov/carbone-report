@@ -129,7 +129,9 @@ export function TemplateEditorPage() {
   // Уход из редактора сбрасывает очередь карточек: иначе она применится при следующем заходе.
   const clearPending = bridge?.clearPending;
   useEffect(() => () => clearPending?.(), [clearPending]);
-  const openTabRef = useRef<(tab: 'data' | 'params' | 'document') => void>(() => {});
+  const openTabRef = useRef<(tab: 'data' | 'params' | 'document', view?: 'queries') => void>(
+    () => {},
+  );
   useEffect(() => {
     if (!registerEditor || !tpl) return;
     return registerEditor({
@@ -146,7 +148,7 @@ export function TemplateEditorPage() {
         })),
         params: tpl.params.map((p) => ({ ...p, datasourceId: p.datasourceId ?? undefined })),
       }),
-      openTab: (t) => openTabRef.current(t),
+      openTab: (t, view) => openTabRef.current(t, view),
     });
   }, [registerEditor, tpl]);
 
@@ -173,9 +175,10 @@ export function TemplateEditorPage() {
     next.delete('full');
     setSp(next, { replace: true });
   };
-  openTabRef.current = (value) => {
+  openTabRef.current = (value, view) => {
     const next = editorDestination(value);
     if (next.dataView) setDataView(next.dataView);
+    if (view === 'queries') setDataView(view);
     selectTab(next.tab);
   };
   const setFull = (v: boolean) => {

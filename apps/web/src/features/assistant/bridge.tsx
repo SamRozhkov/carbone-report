@@ -30,7 +30,7 @@ export interface EditorRegistration {
   fileExt?: string;
   /** Default подключения, сохранённые запросы и параметры — для вкладок, которые сейчас не открыты. */
   saved: () => EditorDraft;
-  openTab: (tab: 'data' | 'params' | 'document') => void;
+  openTab: (tab: 'data' | 'params' | 'document', view?: 'queries') => void;
 }
 
 /** Открытый во вкладке «Документ» документ шаблона с connector OnlyOffice (§52.5). */
@@ -272,7 +272,8 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
         pending.current.push(card);
         // Регистрируется только активная вкладка; скрытые keep-alive черновики здесь не участвуют.
         if (othersDirty()) return 'queued';
-        ed.openTab(card.type === 'query' ? 'data' : 'params');
+        if (card.type === 'query') ed.openTab('data', 'queries');
+        else ed.openTab('params');
         return 'opened';
       },
       takePending: (kind) => {

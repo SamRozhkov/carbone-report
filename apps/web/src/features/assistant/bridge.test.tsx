@@ -149,7 +149,7 @@ describe('мост', () => {
       res = result.current.apply(qcard);
     });
     expect(res).toBe('opened');
-    expect(openTab).toHaveBeenCalledWith('data');
+    expect(openTab).toHaveBeenCalledWith('data', 'queries');
     expect(result.current.takePending('query')).toEqual([qcard]);
     expect(result.current.takePending('query')).toEqual([]);
   });
@@ -225,7 +225,7 @@ describe('мост', () => {
     // Вкладка ушла — правок нет, переключение снова возможно.
     off();
     expect(result.current.apply(qcard)).toBe('opened');
-    expect(openTab).toHaveBeenCalledWith('data');
+    expect(openTab).toHaveBeenCalledWith('data', 'queries');
   });
 
   it('clearPending — очередь пуста', () => {
@@ -265,7 +265,7 @@ describe('мост', () => {
       });
     });
     expect(result.current.apply(qcard)).toBe('opened');
-    expect(openTab).toHaveBeenCalledWith('data');
+    expect(openTab).toHaveBeenCalledWith('data', 'queries');
     expect(result.current.takePending('query')).toEqual([qcard]);
   });
 

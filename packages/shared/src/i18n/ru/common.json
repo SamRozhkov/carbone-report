@@ -126,6 +126,8 @@
   "param": {
     "multipleHint": "несколько значений — через запятую",
     "waitingFor": "сначала выберите: {{names}}",
+    "optionsLoading": "Загружаем варианты…",
+    "optionsEmpty": "Варианты не найдены",
     "selectAll": "Выбрать все",
     "deselectAll": "Снять все"
   },

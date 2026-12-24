@@ -125,6 +125,8 @@
   "param": {
     "multipleHint": "vários valores — separados por vírgula",
     "waitingFor": "selecione primeiro: {{names}}",
+    "optionsLoading": "Carregando opções…",
+    "optionsEmpty": "Nenhuma opção encontrada",
     "selectAll": "Selecionar tudo",
     "deselectAll": "Desmarcar tudo"
   },

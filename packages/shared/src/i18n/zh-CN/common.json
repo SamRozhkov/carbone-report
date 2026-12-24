@@ -123,6 +123,8 @@
   "param": {
     "multipleHint": "多个值以逗号分隔",
     "waitingFor": "请先选择：{{names}}",
+    "optionsLoading": "正在加载选项…",
+    "optionsEmpty": "未找到选项",
     "selectAll": "全选",
     "deselectAll": "全部取消"
   },

@@ -261,7 +261,11 @@ function QueryParamField({
   const hint =
     waiting.length > 0
       ? t('common:param.waitingFor', { names: waiting.map(label).join(', ') })
-      : undefined;
+      : loading
+        ? t('common:param.optionsLoading')
+        : data?.options.length === 0
+          ? t('common:param.optionsEmpty')
+          : undefined;
   const shownError = error ?? (options.error ? errorMessage(options.error) : undefined);
   const allValues = (data?.options ?? []).map((o) => String(o.value));
   const allSelected = allValues.length > 0 && allValues.every((v) => selected.includes(v));
@@ -314,6 +318,8 @@ export interface ParamFormProps {
   onChange: (v: ParamsInput) => void;
   errors?: Record<string, string>;
   disabled?: boolean;
+  /** На форме запуска необязательные поля собираются после обязательных в collapsed-секцию. */
+  collapseOptional?: boolean;
   /** Грузятся ли варианты хотя бы одного SQL-параметра. Вызывается при изменении. */
   onOptionsLoadingChange?: (loading: boolean) => void;
 }
@@ -325,8 +331,10 @@ export function ParamForm({
   onChange,
   errors,
   disabled,
+  collapseOptional = false,
   onOptionsLoadingChange,
 }: ParamFormProps) {
+  const { t } = useTranslation();
   // Несколько полей могут сбросить значения в одном коммите: копим изменения поверх последних.
   const latest = useRef(values);
   latest.current = values;
@@ -347,31 +355,45 @@ export function ParamForm({
     anyLoading.current = next;
     onLoadingRef.current?.(next);
   };
+  const renderParam = (p: TemplateParamDto) =>
+    p.type === 'query' ? (
+      <QueryParamField
+        key={p.name}
+        templateId={templateId}
+        param={p}
+        params={params}
+        values={values}
+        error={errors?.[p.name]}
+        disabled={disabled}
+        onChange={(v) => set(p.name, v)}
+        onLoadingChange={(l) => setFieldLoading(p.name, l)}
+      />
+    ) : (
+      <ParamField
+        key={p.name}
+        param={p}
+        value={values[p.name] ?? null}
+        error={errors?.[p.name]}
+        disabled={disabled}
+        onChange={(v) => set(p.name, v)}
+      />
+    );
+  if (!collapseOptional) {
+    return <div className="cr-form cr-form-layout">{params.map(renderParam)}</div>;
+  }
+
+  const required = params.filter((p) => p.required);
+  const optional = params.filter((p) => !p.required);
+  const filledOptional = optional.filter((p) => !isEmptyParam(values[p.name])).length;
+  const hasOptionalErrors = optional.some((p) => errors?.[p.name]);
   return (
     <div className="cr-form cr-form-layout">
-      {params.map((p) =>
-        p.type === 'query' ? (
-          <QueryParamField
-            key={p.name}
-            templateId={templateId}
-            param={p}
-            params={params}
-            values={values}
-            error={errors?.[p.name]}
-            disabled={disabled}
-            onChange={(v) => set(p.name, v)}
-            onLoadingChange={(l) => setFieldLoading(p.name, l)}
-          />
-        ) : (
-          <ParamField
-            key={p.name}
-            param={p}
-            value={values[p.name] ?? null}
-            error={errors?.[p.name]}
-            disabled={disabled}
-            onChange={(v) => set(p.name, v)}
-          />
-        ),
+      {required.map(renderParam)}
+      {optional.length > 0 && (
+        <details className="cr-form-optional" open={hasOptionalErrors || undefined}>
+          <summary>{t('reports:run.advanced', { count: filledOptional })}</summary>
+          <div className="cr-form-section">{optional.map(renderParam)}</div>
+        </details>
       )}
     </div>
   );

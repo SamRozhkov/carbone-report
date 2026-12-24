@@ -98,6 +98,43 @@ describe('ReportRunPage', () => {
     });
   });
 
+  it('после запуска результат первый; сводка и возврат к форме сохраняют все значения', async () => {
+    mockApi([
+      userMe,
+      { path: '/api/templates/t1', body: template },
+      { method: 'POST', path: '/api/reports/t1/render', status: 201, body: { runId: 'r1' } },
+    ]);
+    renderRoute('/reports/t1');
+    const company = await screen.findByRole('textbox', { name: 'Компания *' });
+    await act(async () => {
+      await userEvent.type(company, 'ООО Ромашка');
+    });
+    await userEvent.click(screen.getByText('Дополнительные параметры (1)'));
+    const limit = screen.getByRole('spinbutton', { name: 'Лимит' });
+    await act(async () => {
+      await userEvent.clear(limit);
+      await userEvent.type(limit, '12');
+    });
+    await act(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    });
+
+    const result = await screen.findByRole('region', { name: 'Отчёт готов' });
+    const summary = screen.getByRole('region', { name: 'Параметры отчёта' });
+    expect(result.compareDocumentPosition(summary)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByRole('textbox', { name: 'Компания *' })).not.toBeInTheDocument();
+    expect(within(summary).getByText('ООО Ромашка')).toBeInTheDocument();
+    expect(within(summary).getByText('12')).toBeInTheDocument();
+
+    await act(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    });
+    expect(screen.getByRole('textbox', { name: 'Компания *' })).toHaveValue('ООО Ромашка');
+    await userEvent.click(screen.getByText('Дополнительные параметры (1)'));
+    expect(screen.getByRole('spinbutton', { name: 'Лимит' })).toHaveDisplayValue('12');
+    expect(screen.getByTitle('Предпросмотр отчёта')).toBeInTheDocument();
+  });
+
   it('Excel-шаблон: PDF, XLSX, ODS; основная — XLSX (defaultOutput); просмотр всё равно PDF', async () => {
     mockApi([
       userMe,
@@ -261,6 +298,7 @@ describe('ReportRunPage', () => {
     await userEvent.type(await screen.findByRole('textbox', { name: 'Компания *' }), 'X');
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
     await screen.findByTitle('Предпросмотр отчёта');
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
     expect(await screen.findByText('ошибка генерации: boom')).toBeInTheDocument();
     expect(screen.queryByTitle('Предпросмотр отчёта')).not.toBeInTheDocument();
@@ -338,6 +376,7 @@ describe('ReportRunPage', () => {
     );
     await userEvent.click(within(group).getByRole('button', { name: 'ODT' }));
     expect(await screen.findByText('файл удалён — сформируйте отчёт заново')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
     await waitFor(() =>
       expect(screen.getByTitle('Предпросмотр отчёта')).toHaveAttribute(
@@ -462,9 +501,13 @@ describe('ReportRunPage', () => {
     renderRoute('/reports/t1');
     const button = await screen.findByRole('button', { name: 'Сформировать' });
     await waitFor(() => expect(button).toBeDisabled());
-    expect(screen.getByText('Загружаются варианты параметров…')).toBeInTheDocument();
+    const reason = screen.getByText('Загружаются варианты параметров…');
+    expect(reason).toHaveAttribute('id', expect.any(String));
+    expect(button).toHaveAccessibleDescription('Загружаются варианты параметров…');
+    expect(button).toBe(button.parentElement?.lastElementChild);
     release();
     await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Сформировать' })).toBe(button);
     expect(screen.queryByText('Загружаются варианты параметров…')).not.toBeInTheDocument();
   });
   describe('подпись (§39.3)', () => {

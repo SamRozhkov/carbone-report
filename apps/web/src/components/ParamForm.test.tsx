@@ -67,9 +67,13 @@ const params: TemplateParamDto[] = [
 function Harness({
   onChange,
   errors,
+  params: ps = params,
+  collapseOptional = false,
 }: {
   onChange: (v: ParamsInput) => void;
   errors?: Record<string, string>;
+  params?: TemplateParamDto[];
+  collapseOptional?: boolean;
 }) {
   const [values, setValues] = useState<ParamsInput>({
     company: null,
@@ -80,9 +84,10 @@ function Harness({
   return (
     <ParamForm
       templateId="t1"
-      params={params}
+      params={ps}
       values={values}
       errors={errors}
+      collapseOptional={collapseOptional}
       onChange={(v) => {
         setValues(v);
         onChange(v);
@@ -101,6 +106,29 @@ describe('ParamForm', () => {
     expect(screen.getByText('Лимит')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'С НДС' })).toBeInTheDocument();
     expect(screen.getByText('Статус')).toBeInTheDocument();
+  });
+
+  it('required-first: обязательные видимы, optional свернуты со счётчиком заполненных', async () => {
+    renderWithProviders(
+      <Harness
+        onChange={() => {}}
+        params={[params[1]!, params[2]!, params[0]!, params[3]!]}
+        collapseOptional
+      />,
+    );
+    const required = await screen.findByRole('textbox', { name: 'Компания *' });
+    const summary = screen.getByText('Дополнительные параметры (2)');
+    const advanced = summary.closest('details');
+    expect(advanced).not.toBeNull();
+    expect(advanced).not.toHaveAttribute('open');
+    expect(required.closest('details')).toBeNull();
+    expect(required.compareDocumentPosition(advanced!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole('spinbutton', { name: 'Лимит', hidden: true }).closest('details')).toBe(
+      advanced,
+    );
+    await userEvent.click(summary);
+    expect(advanced).toHaveAttribute('open');
+    expect(screen.getByRole('spinbutton', { name: 'Лимит' })).toBeVisible();
   });
 
   it('ввод строки и флага меняет значения; пустая строка → null', async () => {
@@ -226,6 +254,27 @@ describe('ParamForm: SQL-список', () => {
     expect(screen.getByRole('combobox', { name: 'Регион *' })).toBeEnabled();
   });
 
+  it('загрузка вариантов показана inline и связана с полем', async () => {
+    mockApi([optionsRoute({ region: regions })]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const impl = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes('/options')) await gate;
+      return impl(input, init);
+    });
+    renderWithProviders(
+      <QHarness params={[qParams[0]!]} initial={{ region: null }} onChange={() => {}} />,
+    );
+    const hint = await screen.findByText('Загружаем варианты…');
+    const region = screen.getByRole('combobox', { name: 'Регион *' });
+    expect(region).toHaveAccessibleDescription('Загружаем варианты…');
+    expect(hint).toHaveAttribute('data-testid', 'field-hint');
+    release();
+    await waitFor(() => expect(screen.queryByText('Загружаем варианты…')).not.toBeInTheDocument());
+  });
+
   it('после выбора родителя варианты грузятся с его значением', async () => {
     const onChange = vi.fn();
     const { calls } = mockApi([optionsRoute({ region: regions, city: citiesOf })]);
@@ -317,7 +366,13 @@ describe('ParamForm: SQL-список', () => {
       <QHarness params={ps} initial={{ region: 1, cities: null }} onChange={vi.fn()} />,
     );
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Города' })).toBeEnabled());
-    await userEvent.click(screen.getByRole('combobox', { name: 'Города' }));
+    const cities = screen.getByRole('combobox', { name: 'Города' });
+    expect(await screen.findByText('Варианты не найдены')).toHaveAttribute(
+      'data-testid',
+      'field-hint',
+    );
+    expect(cities).toHaveAccessibleDescription('Варианты не найдены');
+    await userEvent.click(cities);
     expect(await screen.findByRole('checkbox', { name: 'Выбрать все' })).toBeDisabled();
   });
 

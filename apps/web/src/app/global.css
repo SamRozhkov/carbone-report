@@ -40,6 +40,16 @@ body {
   min-width: 0;
 }
 
+.cr-form-optional > summary {
+  width: fit-content;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.cr-form-optional > .cr-form-section {
+  margin-top: var(--g-spacing-4);
+}
+
 .cr-form-actions {
   display: flex;
   align-items: center;
@@ -160,15 +170,65 @@ body {
 
 .cr-run {
   display: grid;
-  grid-template-columns: minmax(320px, 480px) 1fr;
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--g-spacing-6);
   align-items: start;
 }
 
-.cr-run-actions {
+.cr-run-form,
+.cr-run-params {
+  width: 100%;
+  max-width: var(--cr-form-max-width);
+}
+
+.cr-run-result {
+  min-width: 0;
+}
+
+.cr-run-params {
+  padding-top: var(--g-spacing-4);
+  border-top: 1px solid var(--g-color-line-generic);
+}
+
+.cr-run-params-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--g-spacing-3);
+}
+
+.cr-run-params-list {
+  display: grid;
+  gap: var(--g-spacing-2);
+  margin: var(--g-spacing-4) 0 0;
+}
+
+.cr-run-params-list > div {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+  gap: var(--g-spacing-4);
+}
+
+.cr-run-params-list dt {
+  color: var(--g-color-text-secondary);
+}
+
+.cr-run-params-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cr-run-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--g-spacing-3);
+  min-height: 40px;
+}
+
+.cr-run-action-reason {
+  min-width: 0;
 }
 
 .cr-pdf {

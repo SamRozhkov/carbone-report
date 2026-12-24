@@ -124,6 +124,8 @@
   "param": {
     "multipleHint": "mehrere Werte — durch Kommas getrennt",
     "waitingFor": "zuerst auswählen: {{names}}",
+    "optionsLoading": "Optionen werden geladen…",
+    "optionsEmpty": "Keine Optionen gefunden",
     "selectAll": "Alle auswählen",
     "deselectAll": "Auswahl aufheben"
   },

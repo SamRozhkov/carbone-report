@@ -3,9 +3,14 @@ body {
 }
 
 .cr-content {
+  --cr-page-max-width: 1280px;
+  --cr-catalog-max-width: 1120px;
+  --cr-form-max-width: 680px;
+
   box-sizing: border-box;
   min-height: 100vh;
   padding: 24px 32px 48px;
+  background: var(--g-color-base-generic-ultralight);
 }
 
 .cr-page-header {
@@ -23,10 +28,42 @@ body {
   max-width: 520px;
 }
 
+.cr-form-layout {
+  width: 100%;
+  max-width: var(--cr-form-max-width, 680px);
+}
+
+.cr-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-spacing-4);
+  min-width: 0;
+}
+
+.cr-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--g-spacing-3);
+  min-height: 40px;
+}
+
 .cr-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.cr-field-description {
+  overflow-wrap: anywhere;
+}
+
+.cr-inline-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-spacing-2) var(--g-spacing-4);
 }
 
 .cr-select-all {

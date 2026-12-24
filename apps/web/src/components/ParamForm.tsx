@@ -348,7 +348,7 @@ export function ParamForm({
     onLoadingRef.current?.(next);
   };
   return (
-    <div className="cr-form">
+    <div className="cr-form cr-form-layout">
       {params.map((p) =>
         p.type === 'query' ? (
           <QueryParamField

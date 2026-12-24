@@ -95,6 +95,9 @@ describe('ParamForm', () => {
   it('поля по типам, обязательные помечены *', async () => {
     renderWithProviders(<Harness onChange={() => {}} />);
     expect(await screen.findByText('Компания *')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Компания *' }).closest('.cr-form')).toHaveClass(
+      'cr-form-layout',
+    );
     expect(screen.getByText('Лимит')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'С НДС' })).toBeInTheDocument();
     expect(screen.getByText('Статус')).toBeInTheDocument();
@@ -214,8 +217,12 @@ describe('ParamForm: SQL-список', () => {
     renderWithProviders(
       <QHarness params={qParams} initial={{ region: null, city: null }} onChange={() => {}} />,
     );
-    expect(await screen.findByText('сначала выберите: Регион')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Город' })).toBeDisabled();
+    const hint = await screen.findByText('сначала выберите: Регион');
+    const city = screen.getByRole('combobox', { name: 'Город' });
+    expect(hint).toHaveAttribute('id', expect.any(String));
+    expect(city).toBeDisabled();
+    expect(city).toHaveAttribute('aria-describedby', hint.id);
+    expect(city).toHaveAccessibleDescription('сначала выберите: Регион');
     expect(screen.getByRole('combobox', { name: 'Регион *' })).toBeEnabled();
   });
 

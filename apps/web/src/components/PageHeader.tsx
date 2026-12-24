@@ -7,7 +7,7 @@ export function PageHeader({ title, actions }: { title: ReactNode; actions?: Rea
       <Text variant="header-1" as="h1">
         {title}
       </Text>
-      {actions && <div style={{ display: 'flex', gap: 8 }}>{actions}</div>}
+      {actions && <div className="cr-form-actions">{actions}</div>}
     </div>
   );
 }

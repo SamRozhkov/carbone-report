@@ -89,6 +89,10 @@
     "empty": "Шаблонов пока нет"
   },
   "datasources": {
+    "kind": "Тип",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
+    "kind_trino": "Trino",
     "address": "Адрес",
     "dbUser": "Пользователь БД",
     "sslVerified": "SSL, проверка",
@@ -100,10 +104,15 @@
   "dsDialog": {
     "titleEdit": "Источник данных",
     "titleNew": "Новый источник данных",
+    "kind": "Тип источника",
     "host": "Хост",
     "port": "Порт",
     "portRequired": "укажите порт",
     "database": "База данных",
+    "catalog": "Каталог",
+    "schema": "Схема (необязательно)",
+    "passwordOptional": "Пароль (необязательно)",
+    "clearPassword": "Удалить сохранённый пароль",
     "sslNone": "Без SSL",
     "sslRequire": "SSL без проверки сертификата",
     "sslVerify": "SSL с проверкой сертификата",

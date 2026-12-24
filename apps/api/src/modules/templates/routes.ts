@@ -35,7 +35,6 @@ import { z } from 'zod';
 import type { App } from '../../app';
 import {
   categories,
-  datasources,
   templateAttachments,
   templateEditLocks,
   templateCharts,
@@ -71,6 +70,7 @@ import { importInvalid } from './transfer/archive';
 import { buildExport } from './transfer/export';
 import { applyImport, previewImport } from './transfer/import';
 import {
+  assertTemplateSqlReadOnly,
   categoryRefColumns,
   discardUncommittedFile,
   loadTemplate,
@@ -104,14 +104,6 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
   const owner = { preHandler: guards.requireTemplateOwner };
   const anyUser = { preHandler: guards.requireUser };
   const { db, storage } = deps;
-
-  async function ensureDatasource(id: string) {
-    const [ds] = await db
-      .select({ id: datasources.id })
-      .from(datasources)
-      .where(eq(datasources.id, id));
-    if (!ds) throw badRequest('notFound.datasource');
-  }
 
   async function readUpload(req: FastifyRequest) {
     const fields: Record<string, string> = {};
@@ -187,7 +179,11 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
       reportLocale?: ReportLocale;
     },
   ) {
-    await ensureDatasource(v.datasourceId);
+    await assertTemplateSqlReadOnly(db, {
+      datasourceId: v.datasourceId,
+      queries: extra?.queries,
+      params: extra?.params,
+    });
     const id = randomUUID();
     const filePath = templateFilePath(id, v.ext, 1);
     const attachmentFiles = (extra?.attachments ?? []).map((a) => ({
@@ -451,7 +447,8 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
           ext: row.fileExt,
         });
       }
-      if (req.body.datasourceId) await ensureDatasource(req.body.datasourceId);
+      if (req.body.datasourceId)
+        await assertTemplateSqlReadOnly(db, { datasourceId: req.body.datasourceId });
       await db
         .update(templates)
         .set({ ...req.body, updatedAt: new Date(), updatedBy: currentUser(req).id })
@@ -605,7 +602,7 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
         req.body.map((q) => q.key),
         'template.queryKeyDuplicate',
       );
-      for (const q of req.body) await ensureDatasource(q.datasourceId);
+      await assertTemplateSqlReadOnly(db, { queries: req.body });
       await db.transaction(async (tx) => {
         // Проверка графиков — под блокировкой строки: параллельный PUT …/charts ждёт.
         await lockTemplate(tx, row.id);
@@ -639,7 +636,7 @@ export function registerTemplateRoutes(app: App, deps: AppDeps, guards: Guards):
       );
       orderParams(req.body); // только проверка графа; порядок хранения не меняется
       checkParamDefaults(req.body);
-      for (const p of req.body) if (p.type === 'query') await ensureDatasource(p.datasourceId!);
+      await assertTemplateSqlReadOnly(db, { params: req.body });
       await db.transaction(async (tx) => {
         await tx.delete(templateParams).where(eq(templateParams.templateId, row.id));
         if (req.body.length) {

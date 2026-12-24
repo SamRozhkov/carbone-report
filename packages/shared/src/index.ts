@@ -66,7 +66,7 @@ function readOnlyIssue(
   sql: string | null | undefined,
 ): { message: string; params: { found: string } } | null {
   if (!sql || !sql.trim()) return null;
-  const r = checkReadOnlySql(sql);
+  const r = checkReadOnlySql(sql, 'generic');
   return r.ok ? null : { message: 'v:sql.readOnlyOnly', params: { found: r.found } };
 }
 
@@ -345,16 +345,16 @@ export type GroupIdsBody = z.infer<typeof GroupIdsBody>;
 export const SslMode = z.enum(['disable', 'require', 'verify']);
 export type SslMode = z.infer<typeof SslMode>;
 
+export const DatasourceKind = z.enum(['postgresql', 'mssql', 'trino']);
+export type DatasourceKind = z.infer<typeof DatasourceKind>;
+
 const PEM_CERT = '-----BEGIN CERTIFICATE-----';
 
-const DatasourceFields = z.object({
+const DatasourceCommonFields = {
   name: z.string().trim().min(1),
   host: z.string().trim().min(1),
   port: z.number().int().min(1).max(65535),
-  database: z.string().trim().min(1),
   username: z.string().trim().min(1),
-  /** При обновлении: undefined — пароль не меняется. */
-  password: z.string().optional(),
   /** Обязателен: без значения по умолчанию, чтобы старый клиент с `ssl: true` не откатился на disable. */
   sslMode: SslMode,
   /** CA-сертификат (PEM) для режима verify; null — системные корневые сертификаты. */
@@ -364,27 +364,55 @@ const DatasourceFields = z.object({
     .nullable()
     .default(null)
     .transform((v) => (v ? v : null)),
+};
+
+const RelationalDatasourceFields = z.object({
+  ...DatasourceCommonFields,
+  kind: z.enum(['postgresql', 'mssql']).default('postgresql'),
+  database: z.string().trim().min(1),
+  /** При обновлении: undefined — пароль не меняется. */
+  password: z.string().min(1).optional(),
 });
 
-export const DatasourceBody = DatasourceFields.superRefine((d, ctx) => {
-  if (d.sslCa === null) return;
-  if (d.sslMode !== 'verify') {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['sslCa'],
-      message: 'v:datasource.caOnlyVerify',
-    });
-  } else if (!d.sslCa.includes(PEM_CERT)) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['sslCa'],
-      message: 'v:datasource.pemExpected',
-    });
-  }
+const TrinoDatasourceFields = z.object({
+  ...DatasourceCommonFields,
+  kind: z.literal('trino'),
+  catalog: z.string().trim().min(1),
+  schema: z.string().trim().min(1).optional(),
+  /** undefined — сохранить, null — удалить, непустая строка — заменить. */
+  password: z.string().min(1).nullable().optional(),
 });
-export type DatasourceBody = z.infer<typeof DatasourceBody>;
 
-export const DatasourceDto = DatasourceFields.omit({ password: true }).extend({
+export const DatasourceBody = z
+  .discriminatedUnion('kind', [RelationalDatasourceFields, TrinoDatasourceFields])
+  .superRefine((d, ctx) => {
+    if (d.sslCa === null) return;
+    if (d.sslMode !== 'verify') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sslCa'],
+        message: 'v:datasource.caOnlyVerify',
+      });
+    } else if (!d.sslCa.includes(PEM_CERT)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sslCa'],
+        message: 'v:datasource.pemExpected',
+      });
+    }
+  });
+export type DatasourceBody = z.input<typeof DatasourceBody>;
+
+export const DatasourceDto = z.object({
+  kind: DatasourceKind,
+  name: DatasourceCommonFields.name,
+  host: DatasourceCommonFields.host,
+  port: DatasourceCommonFields.port,
+  database: z.string().nullable(),
+  catalog: z.string().nullable().optional(),
+  schema: z.string().nullable().optional(),
+  username: DatasourceCommonFields.username,
+  sslMode: SslMode,
   sslCa: z.string().nullable(),
   id: z.string(),
   createdAt: z.string(),
@@ -392,7 +420,11 @@ export const DatasourceDto = DatasourceFields.omit({ password: true }).extend({
 export type DatasourceDto = z.infer<typeof DatasourceDto>;
 
 /** Источник в выборе конструктора (`GET /api/datasources/options`, §43.3). */
-export const DatasourceOption = z.object({ id: z.string(), name: z.string() });
+export const DatasourceOption = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: DatasourceKind,
+});
 export type DatasourceOption = z.infer<typeof DatasourceOption>;
 
 /** Категория в карточке и списке шаблонов: достаточно для группировки каталога. */

@@ -529,6 +529,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       'Totals, subtotals and numbering can also be done in the template — see the “Totals and numbering” section. Groups with subtotals are also built in the template (`:set` + `aggSum`). SQL is needed where the template cannot cope: filtering with an OR condition and sorting in descending order; on very large sets (tens of thousands of rows), totals with a filter in brackets are faster to compute in SQL.',
       'Numbers from PostgreSQL (`numeric`, `bigint`) arrive in the data as numbers, `date` as a YYYY-MM-DD string, `json` as objects and arrays.',
+      'The administrator chooses the data source type when creating it: PostgreSQL (port 5432), Microsoft SQL Server (port 1433, SQL Server login/password authentication), or Trino (port 8080, catalog, optional schema, optional password). The same SSL/TLS modes are available for all of them. Use `= any(:param)` for a multi-value parameter in PostgreSQL and `IN (:param)` in Microsoft SQL Server and Trino. When editing Trino, a blank password keeps the current one; use the separate checkbox to explicitly remove it.',
     ],
     examples: [
       {

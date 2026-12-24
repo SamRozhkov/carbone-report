@@ -89,6 +89,10 @@
     "empty": "Noch keine Vorlagen"
   },
   "datasources": {
+    "kind": "Typ",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
+    "kind_trino": "Trino",
     "address": "Adresse",
     "dbUser": "DB-Benutzer",
     "sslVerified": "SSL, geprüft",
@@ -100,10 +104,15 @@
   "dsDialog": {
     "titleEdit": "Datenquelle",
     "titleNew": "Neue Datenquelle",
+    "kind": "Datenquellentyp",
     "host": "Host",
     "port": "Port",
     "portRequired": "Port angeben",
     "database": "Datenbank",
+    "catalog": "Katalog",
+    "schema": "Schema (optional)",
+    "passwordOptional": "Passwort (optional)",
+    "clearPassword": "Gespeichertes Passwort entfernen",
     "sslNone": "Ohne SSL",
     "sslRequire": "SSL ohne Prüfung des Zertifikats",
     "sslVerify": "SSL mit Prüfung des Zertifikats",

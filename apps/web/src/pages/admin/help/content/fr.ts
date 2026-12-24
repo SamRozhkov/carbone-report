@@ -543,6 +543,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: [
       'Les totaux, sous-totaux et la numérotation peuvent aussi se faire dans le modèle — voir la section « Totaux et numérotation ». Les groupes avec sous-totaux se construisent aussi dans le modèle (`:set` + `aggSum`). SQL est nécessaire là où le modèle ne suffit pas : filtrage avec une condition OU et tri par ordre décroissant ; sur de très grands ensembles (des dizaines de milliers de lignes), les totaux avec un filtre entre crochets sont plus rapides à calculer en SQL.',
       'Les nombres de PostgreSQL (`numeric`, `bigint`) arrivent dans les données sous forme de nombres, `date` sous forme de chaîne YYYY-MM-DD, `json` sous forme d’objets et de tableaux.',
+      'L’administrateur choisit le type lors de la création de la source de données : PostgreSQL (port 5432), Microsoft SQL Server (port 1433, authentification SQL Server par identifiant et mot de passe) ou Trino (port 8080, catalogue, schéma facultatif et mot de passe facultatif). Les mêmes modes SSL/TLS sont disponibles pour tous. Un paramètre multiple s’écrit `= any(:param)` dans PostgreSQL et `IN (:param)` dans Microsoft SQL Server et Trino. Lors de la modification de Trino, un mot de passe vide conserve le mot de passe actuel ; la case distincte le supprime explicitement.',
     ],
     examples: [
       {

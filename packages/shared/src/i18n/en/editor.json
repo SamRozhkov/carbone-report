@@ -220,6 +220,7 @@
   },
   "params": {
     "hintMultiple": "“{{label}}” allows multiple values: compare with = any(:{{name}})",
+    "hintMultipleIn": "“{{label}}” allows multiple values: compare with IN (:{{name}})",
     "hintSingle": "“{{label}}” is a single value: compare with = :{{name}}",
     "check": "Check",
     "checkAria": "Check: parameter {{n}}",

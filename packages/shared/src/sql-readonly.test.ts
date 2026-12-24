@@ -107,6 +107,173 @@ describe('checkReadOnlySql: запрещено', () => {
 /** Пример имени для шаблона: '*' → 'x'. */
 const sample = (p: string) => p.replaceAll('*', 'x');
 
+describe('checkReadOnlySql: MSSQL', () => {
+  it.each([
+    'SELECT [INSERT] FROM [table]',
+    'SELECT [DELETE], [UPDATE] FROM [dbo].[таблица]',
+    "SELECT value FROM OPENJSON(N'{\"a\":1}') WITH (a int '$.a')",
+    'WITH [rows] AS (SELECT 1 AS value) SELECT value FROM [rows]',
+    'SELECT * FROM items',
+    'SELECT * FROM dbo.items',
+    'SELECT * FROM [dbo].[items]',
+    'SELECT * FROM "dbo"."items"',
+    'SELECT * FROM (VALUES (1), (2)) AS v(n)',
+    "SELECT 1 /* DELETE FROM t; */ -- WAITFOR DELAY '00:00:01'\n",
+  ])('разрешает чтение T-SQL: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'mssql')).toEqual({ ok: true });
+  });
+
+  it.each([
+    "SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')",
+    "SELECT * FROM OPENDATASOURCE('SQLNCLI', 'server').db.dbo.t",
+    "SELECT * FROM OPENQUERY(linked, 'select 1')",
+    "SELECT * FROM OPEN/**/ROWSET('SQLNCLI', 'server', 'select 1')",
+    "SELECT * FROM [OPENROWSET]('SQLNCLI', 'server', 'select 1')",
+    "SELECT xp_cmdshell('dir')",
+    "EXEC sp_executesql N'SELECT 1'",
+    "WAITFOR DELAY '00:00:01'",
+    'EXEC dbo.p',
+    'EXECUTE dbo.p',
+    'SET NOCOUNT ON',
+    'DBCC CHECKDB',
+    "BACKUP DATABASE db TO DISK = 'x'",
+    "RESTORE DATABASE db FROM DISK = 'x'",
+    'SHUTDOWN',
+    'RECONFIGURE',
+    'USE otherdb',
+    "BULK INSERT t FROM 'x'",
+    'WITH d AS (DELETE FROM t OUTPUT deleted.*) SELECT * FROM d',
+    'UPDATE [t] SET [x] = 1',
+    'SELECT 1; -- комментарий\nDELETE FROM [t]',
+    'SELECT 1; /* многокомандный */ SELECT 2',
+    'SELECT * FROM otherdb.dbo.items',
+    'SELECT * FROM [otherdb].[dbo].[items]',
+    'SELECT * FROM otherdb..items',
+    'SELECT * FROM [otherdb]..[items]',
+    'SELECT * FROM "otherdb"."dbo"."items"',
+    'SELECT * FROM linked_server.database.dbo.items',
+    'SELECT * FROM [linked_server].[database].[dbo].[items]',
+    'SELECT * FROM linked_server.database..items',
+    'SELECT * FROM [linked_server]...[items]',
+    'SELECT * FROM [linked/**/_server].[database] /* bypass */ . [dbo] . [items]',
+    'SELECT * FROM items WITH (UPDLOCK)',
+    'SELECT * FROM items WITH (XLOCK)',
+    'SELECT * FROM items WITH (HOLDLOCK)',
+    'SELECT * FROM items WITH (NOLOCK)',
+    'SELECT * FROM items WITH (READUNCOMMITTED)',
+    'SELECT * FROM items WITH (READPAST)',
+    'SELECT * FROM items WITH (NOLOCK, UPDLOCK, READPAST)',
+    'SELECT * FROM items WITH /* comment */ ([NOLOCK], /* comment */ [HOLDLOCK])',
+  ])('отклоняет опасный T-SQL: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'mssql').ok).toBe(false);
+  });
+});
+
+describe('checkReadOnlySql: generic', () => {
+  it.each([
+    'SELECT [INSERT] FROM [table]',
+    "SELECT * FROM OPENJSON(N'[]')",
+    'select nextval(1)',
+    "SELECT * FROM OPENROWSET('SQLNCLI', 'server', 'select 1')",
+    'SELECT xp_cmdshell(1)',
+  ])('не применяет правила конкретной СУБД раньше разрешения kind: %s', (sql) =>
+    expect(checkReadOnlySql(sql, 'generic')).toEqual({ ok: true }),
+  );
+
+  it.each(['DELETE FROM t', 'SELECT 1; SELECT 2', 'WITH d AS (DELETE FROM t) SELECT 1'])(
+    'сохраняет общие ограничения: %s',
+    (sql) => {
+      expect(checkReadOnlySql(sql, 'generic').ok).toBe(false);
+    },
+  );
+
+  it('по умолчанию сохраняет PostgreSQL-правила для bracket identifiers', () => {
+    expect(checkReadOnlySql('SELECT [INSERT] FROM [table]')).toEqual({
+      ok: false,
+      found: 'INSERT',
+    });
+    expect(checkReadOnlySql("SELECT * FROM OPENROWSET('x')")).toEqual({ ok: true });
+  });
+});
+
+describe('checkReadOnlySql: Trino', () => {
+  it.each([
+    'SELECT 1',
+    'WITH rows AS (SELECT 1 AS id) SELECT id FROM rows',
+    'VALUES (1), (2)',
+    'TABLE tpch.tiny.nation',
+    'SELECT * FROM tpch.tiny.nation',
+    'SELECT * FROM "tpch"."tiny"."nation"',
+    '(SELECT 1) UNION ALL (SELECT 2)',
+    "SELECT 'CALL EXECUTE DELETE WITH SESSION' AS value",
+    'SELECT session, query, raw_query FROM tpch.tiny.nation',
+    'SELECT nation.comment, nation.regionkey FROM tpch.tiny.nation AS nation',
+    'SELECT * FROM TABLE(lower_case(1))',
+    "SELECT * FROM TABLE(tpch.system.`quer``y`('SELECT 1'))",
+  ])('разрешает чтение Trino: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'trino')).toEqual({ ok: true });
+  });
+
+  it.each([
+    'INSERT INTO t VALUES (1)',
+    'UPDATE t SET value = 1',
+    'DELETE FROM t',
+    'MERGE INTO t USING s ON true WHEN MATCHED THEN UPDATE SET value = 1',
+    'CREATE TABLE t (id int)',
+    'ALTER TABLE t ADD COLUMN value int',
+    'DROP TABLE t',
+    'TRUNCATE TABLE t',
+    'WITH x AS (CREATE TABLE t (id int)) SELECT 1',
+    'SELECT 1; SELECT 2',
+    "CALL system.runtime.kill_query('x')",
+    'WITH x AS (CALL p()) SELECT 1',
+    "EXECUTE IMMEDIATE 'SELECT 1'",
+    "SELECT * FROM (EXECUTE IMMEDIATE 'SELECT 1')",
+    'PREPARE q FROM SELECT 1',
+    'DEALLOCATE PREPARE q',
+    'START TRANSACTION READ ONLY',
+    'COMMIT',
+    'ROLLBACK',
+    "SET SESSION query_max_run_time = '1h'",
+    'RESET SESSION query_max_run_time',
+    'USE catalog.schema',
+    'GRANT SELECT ON TABLE t TO role',
+    'REVOKE SELECT ON TABLE t FROM role',
+    "WITH SESSION foo = 'bar' SELECT 1",
+    "WITH /* comment */ SESSION foo = 'bar' SELECT 1",
+    "WITH /* outer /* inner */ SESSION foo = 'bar' SELECT 1 /* tail */",
+    'SELECT 1 /* outer /* inner */; DELETE FROM t /* tail */',
+    "SELECT * FROM TABLE(query('SELECT 1'))",
+    "SELECT * FROM TABLE(raw_query('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.raw_query('SELECT 1'))",
+    'SELECT * FROM TABLE("tpch"."system"."QUERY"(\'SELECT 1\'))',
+    "SELECT * FROM TABLE(tpch.system.`query`('SELECT 1'))",
+    "SELECT * FROM TABLE(tpch.system.`raw_query`('SELECT 1'))",
+  ])('отклоняет запись, control и native pass-through Trino: %s', (sql) => {
+    expect(checkReadOnlySql(sql, 'trino').ok).toBe(false);
+  });
+
+  it('сообщает имя pass-through function без учёта квалификации и регистра', () => {
+    expect(checkReadOnlySql("SELECT * FROM TABLE(catalog.system.RAW_QUERY('x'))", 'trino')).toEqual(
+      {
+        ok: false,
+        found: 'raw_query',
+      },
+    );
+    expect(
+      checkReadOnlySql("SELECT * FROM TABLE(catalog.system.`RAW_QUERY`('x'))", 'trino'),
+    ).toEqual({ ok: false, found: 'raw_query' });
+  });
+
+  it('не переносит Trino restrictions на generic и сохраняет запрет cross-database в MSSQL', () => {
+    const passThrough = "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))";
+    expect(checkReadOnlySql(passThrough, 'generic')).toEqual({ ok: true });
+    expect(checkReadOnlySql('SELECT * FROM otherdb.dbo.items', 'mssql').ok).toBe(false);
+    expect(checkReadOnlySql('SELECT * FROM tpch.tiny.nation', 'trino')).toEqual({ ok: true });
+  });
+});
+
 describe('FORBIDDEN_SQL_FUNCTIONS', () => {
   it.each(FORBIDDEN_SQL_FUNCTIONS.map((p) => [p, sample(p)]))(
     '%s: вызов %s запрещён',

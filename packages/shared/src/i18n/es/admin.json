@@ -89,6 +89,10 @@
     "empty": "Todavía no hay plantillas"
   },
   "datasources": {
+    "kind": "Tipo",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
+    "kind_trino": "Trino",
     "address": "Dirección",
     "dbUser": "Usuario de la BD",
     "sslVerified": "SSL, con verificación",
@@ -100,10 +104,15 @@
   "dsDialog": {
     "titleEdit": "Origen de datos",
     "titleNew": "Nuevo origen de datos",
+    "kind": "Tipo de origen de datos",
     "host": "Host",
     "port": "Puerto",
     "portRequired": "indique el puerto",
     "database": "Base de datos",
+    "catalog": "Catálogo",
+    "schema": "Esquema (opcional)",
+    "passwordOptional": "Contraseña (opcional)",
+    "clearPassword": "Eliminar la contraseña guardada",
     "sslNone": "Sin SSL",
     "sslRequire": "SSL sin verificación del certificado",
     "sslVerify": "SSL con verificación del certificado",

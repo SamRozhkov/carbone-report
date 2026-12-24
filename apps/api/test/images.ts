@@ -5,6 +5,14 @@
  */
 export const S3_IMAGE = 'chrislusf/seaweedfs:4.48';
 
+/** SQL Server 2022 16.0.4305.5, Ubuntu 22.04; digest фиксирует содержимое образа. */
+export const MSSQL_IMAGE =
+  'mcr.microsoft.com/mssql/server:2022-latest@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718';
+
+/** Trino 484 с каталогом tpch и схемой tiny; digest фиксирует содержимое образа. */
+export const TRINO_IMAGE =
+  'trinodb/trino:484@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1';
+
 /** Скрипт запуска SeaweedFS: путь в репозитории и в контейнере (как монтирует docker-compose.yml). */
 export const S3_ENTRYPOINT_SOURCE = 'docker/s3/entrypoint.sh';
 export const S3_ENTRYPOINT_TARGET = '/s3-entrypoint.sh';

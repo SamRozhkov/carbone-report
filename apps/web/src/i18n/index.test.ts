@@ -31,6 +31,7 @@ describe('changeLocale', () => {
     expect(document.documentElement.lang).toBe('de');
     await changeLocale('zh-CN', { persist: 'none' });
     expect(i18n.t('common:role.editor')).toBe('编辑者');
+    expect(i18n.t('admin:dsDialog.schema')).toBe('模式（可选）');
   });
 
   it('persist local пишет cr.locale; null — удаляет', async () => {

@@ -21,7 +21,7 @@
 
 Требования:
 
-- Node.js 22.12 или новее;
+- Node.js 24 или новее;
 - pnpm 10 через Corepack;
 - Docker с Compose v2.24 или новее для интеграционных и E2E-тестов.
 
@@ -30,11 +30,27 @@
 ```bash
 git clone https://github.com/SamRozhkov/carbone-report.git
 cd carbone-report
+nvm install 24
+nvm use 24
 corepack enable
 pnpm install --frozen-lockfile
 ```
 
 Команды запуска стека и настройки окружения описаны в [README](README.md). Не добавляйте в репозиторий `.env`, пароли, сертификаты, закрытые ключи, реальные персональные данные и файлы рабочих запусков.
+
+## Разработка Trino
+
+Минимальная поддерживаемая версия — Trino 440; реальные интеграционные тесты используют закреплённый образ Trino 484. API использует официальный `@trinodb/trino-js-client` строго версии `1.0.0`. Файл `patches/@trinodb__trino-js-client@1.0.0.patch` и запись `patchedDependencies` в `pnpm-workspace.yaml` добавляют transaction headers, AbortSignal, JSON reviver, page-by-page iteration, отмену по `nextUri` и закрытие agent. Не меняйте копию пакета в `node_modules` вместо patch и не используйте приватные поля или глобальные Axios interceptors.
+
+При обновлении клиента пересоздайте patch штатным pnpm workflow, проверьте diff опубликованных `dist/index.js`/`dist/index.d.ts`, обновите lockfile и выполните:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @carbone-reports/api exec vitest run src/modules/datasources/trino
+pnpm --filter @carbone-reports/api exec vitest run --config vitest.int.config.ts test/trino-datasource.int.test.ts
+```
+
+Последняя команда требует Docker и выполняет реальные сценарии Trino, включая транзакции, параметры и схему. Полный `pnpm test:int` дополнительно проверяет fresh install и upgrade `0020` → `0021`, а также смешанные источники. Production-образ API собирается через `pnpm deploy`: проверьте, что в нём сохранился patched client.
 
 ## Проверки перед pull request
 

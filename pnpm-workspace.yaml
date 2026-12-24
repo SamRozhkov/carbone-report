@@ -5,3 +5,5 @@ packages:
 onlyBuiltDependencies:
   - argon2
   - esbuild
+patchedDependencies:
+  '@trinodb/trino-js-client@1.0.0': patches/@trinodb__trino-js-client@1.0.0.patch

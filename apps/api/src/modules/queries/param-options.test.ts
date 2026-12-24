@@ -1,6 +1,5 @@
-import type pg from 'pg';
-import Cursor from 'pg-cursor';
 import type { ParamValue, TemplateParam } from '@carbone-reports/shared';
+import type { SourceAdapter, SourceSession } from '../datasources/adapter';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppDeps } from '../../deps';
 import type { TemplateFull } from '../templates/service';
@@ -14,59 +13,42 @@ const DS_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 /** Подключение самого шаблона — варианты параметров уже не должны к нему обращаться. */
 const DS_TEMPLATE = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 
-/**
- * Фейковый источник: служебные запросы транзакции отвечают шаблонно (guard сходится),
- * курсору запроса — строки из rowsFor(sql). Пишет порядок пользовательских SQL
- * и считает BEGIN/ROLLBACK, чтобы проверять число транзакций на пул.
- */
+/** Фейковый адаптер возвращает строки через SourceSession и считает read-only сессии. */
 function fakeSource(rowsFor: (sql: string) => Row[], name = 'src') {
   const queries: string[] = [];
-  const begins: string[] = [];
-  const rollbacks: string[] = [];
-  const release = vi.fn();
-  const client = {
-    query(sql: unknown): unknown {
-      if (sql instanceof Cursor) {
-        const c = sql as unknown as { text: string };
-        queries.push(c.text);
-        const rows = rowsFor(c.text);
-        let read = false;
-        // pg возвращает субмиттабл синхронно — readQuery не делает await на query(cursor).
-        return {
-          read(
-            _n: number,
-            cb: (
-              err: Error | undefined,
-              r: Row[],
-              result?: { fields?: { name: string }[] },
-            ) => void,
-          ) {
-            if (read) return cb(undefined, [], { fields: [] });
-            read = true;
-            cb(undefined, rows, {
-              fields: rows[0] ? Object.keys(rows[0]).map((n) => ({ name: n })) : [],
-            });
-          },
-          close: () => Promise.resolve(),
-        };
-      }
-      const text = sql as string;
-      if (text.startsWith('BEGIN')) begins.push(text);
-      if (text === 'ROLLBACK') rollbacks.push(text);
-      if (text.includes('transaction_timestamp'))
-        return Promise.resolve({ rows: [{ ts: 'ts', st: '1000', ro: 'on' }] });
-      return Promise.resolve({ rows: [] });
-    },
-    on: () => {},
-    removeListener: () => {},
-    release,
+  const session: SourceSession = {
+    execute: vi.fn(async ({ sql }) => {
+      queries.push(sql);
+      const rows = rowsFor(sql);
+      return {
+        columns: rows[0] ? Object.keys(rows[0]) : [],
+        rows,
+        truncated: false,
+      };
+    }),
+    check: vi.fn(),
+    probe: vi.fn(),
+    listTables: vi.fn(),
+    describeTable: vi.fn(),
   };
-  const connect = vi.fn(() => Promise.resolve(client));
-  const pool = { connect } as unknown as pg.Pool;
+  const withReadOnly = vi.fn(
+    async (
+      _sourceName: string,
+      _timeoutMs: number,
+      fn: (session: SourceSession) => Promise<unknown>,
+    ) => fn(session),
+  );
+  const adapter: SourceAdapter = {
+    kind: 'postgresql',
+    testConnection: vi.fn(),
+    withReadOnly: (sourceName, timeoutMs, fn) =>
+      withReadOnly(sourceName, timeoutMs, fn) as ReturnType<typeof fn>,
+    close: vi.fn(),
+  };
   const sources: SourceResolver = {
-    get: async () => ({ pool, name }),
+    get: async () => ({ adapter, name }),
   };
-  return { sources, pool, connect, release, queries, begins, rollbacks };
+  return { sources, adapter, session, withReadOnly, queries };
 }
 
 /** Резолвер на несколько фейковых источников; getIds — порядок запрошенных подключений. */
@@ -123,13 +105,11 @@ describe('варианты параметров по подключениям', 
 
     // Резолвер получил оба id параметров — и ни разу не обратился к подключению шаблона.
     expect(getIds).toEqual([DS_A, DS_B]);
-    // Каждый пул вызван со своим SQL, по транзакции на подключение.
+    // Каждый адаптер вызван со своим SQL, по read-only сессии на подключение.
     expect(a.queries).toEqual(["select 1 as value, 'Один' as label"]);
     expect(b.queries).toEqual(["select 2 as value, 'Два' as label"]);
-    expect(a.begins).toHaveLength(1);
-    expect(a.rollbacks).toHaveLength(1);
-    expect(b.begins).toHaveLength(1);
-    expect(b.rollbacks).toHaveLength(1);
+    expect(a.withReadOnly).toHaveBeenCalledTimes(1);
+    expect(b.withReadOnly).toHaveBeenCalledTimes(1);
   });
 
   it('optionsForParam: варианты ребёнка считаются в его подключении при родителе на другом', async () => {
@@ -151,6 +131,6 @@ describe('варианты параметров по подключениям', 
     // Проверка предка — в его подключении, варианты ребёнка — в подключении ребёнка.
     expect(getIds).toEqual([DS_A, DS_B]);
     expect(a.queries).toEqual(["select 1 as value, 'Один' as label"]);
-    expect(b.queries).toEqual(["select 2 as value, 'Два' as label where $1 = 1"]);
+    expect(b.queries).toEqual(["select 2 as value, 'Два' as label where :p = 1"]);
   });
 });

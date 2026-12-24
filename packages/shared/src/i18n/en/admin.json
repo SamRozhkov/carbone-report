@@ -89,6 +89,10 @@
     "empty": "No templates yet"
   },
   "datasources": {
+    "kind": "Type",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
+    "kind_trino": "Trino",
     "address": "Address",
     "dbUser": "DB user",
     "sslVerified": "SSL, verified",
@@ -100,10 +104,15 @@
   "dsDialog": {
     "titleEdit": "Data source",
     "titleNew": "New data source",
+    "kind": "Data source type",
     "host": "Host",
     "port": "Port",
     "portRequired": "enter the port",
     "database": "Database",
+    "catalog": "Catalog",
+    "schema": "Schema (optional)",
+    "passwordOptional": "Password (optional)",
+    "clearPassword": "Remove saved password",
     "sslNone": "No SSL",
     "sslRequire": "SSL without verification of the certificate",
     "sslVerify": "SSL with verification of the certificate",

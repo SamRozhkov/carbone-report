@@ -220,6 +220,7 @@
   },
   "params": {
     "hintMultiple": "„{{label}}“ ist eine Mehrfachauswahl: vergleichen Sie mit = any(:{{name}})",
+    "hintMultipleIn": "„{{label}}“ ist eine Mehrfachauswahl: vergleichen Sie mit IN (:{{name}})",
     "hintSingle": "„{{label}}“ ist ein Einzelwert: vergleichen Sie mit = :{{name}}",
     "check": "Prüfen",
     "checkAria": "Prüfen: Parameter {{n}}",

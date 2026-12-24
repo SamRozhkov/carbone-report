@@ -148,7 +148,8 @@ export const api = {
       apiJson<DatasourceDto>(`/api/datasources/${id}`, patch(body)),
     remove: (id: string) => apiJson<void>(`/api/datasources/${id}`, del),
     test: (body: DatasourceBody) => apiJson<TestResult>('/api/datasources/test', post(body)),
-    testSaved: (id: string) => apiJson<TestResult>(`/api/datasources/${id}/test`, post()),
+    testSaved: (id: string, body?: DatasourceBody) =>
+      apiJson<TestResult>(`/api/datasources/${id}/test`, post(body)),
   },
 
   templates: {

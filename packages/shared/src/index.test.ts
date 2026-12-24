@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DatasourceBody,
+  DatasourceDto,
+  DatasourceOption,
   sqlCompareRefs,
   ParamsInput,
   RenderBody,
@@ -257,6 +259,113 @@ describe('DatasourceBody: SSL', () => {
   });
 });
 
+describe('Datasource: kind', () => {
+  const base = {
+    name: 'n',
+    host: 'h',
+    port: 5432,
+    database: 'd',
+    username: 'u',
+    sslMode: 'disable',
+  };
+
+  it('источник без kind — PostgreSQL', () => {
+    expect(DatasourceBody.parse(base).kind).toBe('postgresql');
+  });
+
+  it('сохраняет kind MSSQL', () => {
+    expect(DatasourceBody.parse({ ...base, kind: 'mssql' }).kind).toBe('mssql');
+  });
+
+  it('Trino требует catalog и username, но не database/password', () => {
+    const trino = {
+      kind: 'trino',
+      name: 'Trino',
+      host: 'coordinator',
+      port: 8080,
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+      sslMode: 'disable',
+    };
+    expect(DatasourceBody.parse(trino)).toMatchObject({
+      kind: 'trino',
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+    });
+    expect(DatasourceBody.parse(trino)).not.toHaveProperty('database');
+    expect(DatasourceBody.safeParse({ ...trino, catalog: undefined }).success).toBe(false);
+    expect(DatasourceBody.safeParse({ ...trino, username: undefined }).success).toBe(false);
+  });
+
+  it('Trino принимает отсутствующий, null и непустой password, но не пустую строку', () => {
+    const trino = {
+      kind: 'trino',
+      name: 'Trino',
+      host: 'coordinator',
+      port: 8080,
+      catalog: 'tpch',
+      username: 'reader',
+      sslMode: 'disable',
+    };
+    expect(DatasourceBody.safeParse(trino).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: null }).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: 'secret' }).success).toBe(true);
+    expect(DatasourceBody.safeParse({ ...trino, password: '' }).success).toBe(false);
+  });
+
+  it.each(['postgresql', 'mssql'])(
+    '%s сохраняет required database и запрещает password null',
+    (kind) => {
+      expect(DatasourceBody.safeParse({ ...base, kind, database: undefined }).success).toBe(false);
+      expect(DatasourceBody.safeParse({ ...base, kind, password: null }).success).toBe(false);
+    },
+  );
+
+  it('DTO и option содержат kind', () => {
+    expect(
+      DatasourceDto.parse({
+        ...base,
+        kind: 'mssql',
+        sslCa: null,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      }).kind,
+    ).toBe('mssql');
+    expect(DatasourceOption.parse({ id: crypto.randomUUID(), name: 'n', kind: 'mssql' }).kind).toBe(
+      'mssql',
+    );
+    expect(DatasourceOption.parse({ id: crypto.randomUUID(), name: 'n', kind: 'trino' }).kind).toBe(
+      'trino',
+    );
+  });
+
+  it('Trino DTO возвращает catalog/schema и никогда не возвращает password', () => {
+    const dto = DatasourceDto.parse({
+      name: 'Trino',
+      kind: 'trino',
+      host: 'coordinator',
+      port: 8080,
+      database: null,
+      catalog: 'tpch',
+      schema: 'tiny',
+      username: 'reader',
+      password: 'secret',
+      sslMode: 'disable',
+      sslCa: null,
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+    });
+    expect(dto).toMatchObject({ kind: 'trino', database: null, catalog: 'tpch', schema: 'tiny' });
+    expect(dto).not.toHaveProperty('password');
+  });
+
+  it('отклоняет неизвестный kind', () => {
+    expect(DatasourceBody.safeParse({ ...base, kind: 'mysql' }).success).toBe(false);
+  });
+});
+
 describe('sqlCompareRefs', () => {
   const r = sqlCompareRefs;
   it('скалярное сравнение и ровно any(:имя)', () => {
@@ -336,7 +445,7 @@ describe('только чтение в схемах (§47.2)', () => {
     expect(r.error!.issues.every((i) => i.message !== 'v:sql.readOnlyOnly')).toBe(true);
   });
 
-  it('TemplateParam query: запрещённая функция — issue у sql', () => {
+  it('TemplateParam query: общий DML — issue у sql', () => {
     const r = TemplateParam.safeParse({
       name: 'p',
       label: 'P',
@@ -344,13 +453,61 @@ describe('только чтение в схемах (§47.2)', () => {
       required: false,
       defaultValue: null,
       options: null,
-      sql: "select nextval('s') as value",
+      sql: 'with d as (delete from t) select 1',
       multiple: false,
       datasourceId: crypto.randomUUID(),
     });
     expect(issueOf(r)).toEqual([
-      { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'nextval' } },
+      { path: ['sql'], message: 'v:sql.readOnlyOnly', params: { found: 'DELETE' } },
     ]);
+  });
+
+  it('схемы используют generic guard и не требуют PostgreSQL-синтаксис у MSSQL', () => {
+    expect(
+      TemplateQuery.safeParse({
+        key: 'q',
+        sql: 'SELECT [INSERT] FROM [table]',
+        mode: 'list',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: false,
+        defaultValue: null,
+        options: null,
+        sql: "select nextval('s') as value",
+        multiple: false,
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+  });
+
+  it('shared schemas остаются generic для Trino-specific pass-through и WITH SESSION', () => {
+    expect(
+      TemplateQuery.safeParse({
+        key: 'q',
+        sql: "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+        mode: 'list',
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
+    expect(
+      TemplateParam.safeParse({
+        name: 'p',
+        label: 'P',
+        type: 'query',
+        required: false,
+        defaultValue: null,
+        options: null,
+        sql: "WITH SESSION foo = 'bar' SELECT 1",
+        multiple: false,
+        datasourceId: crypto.randomUUID(),
+      }).success,
+    ).toBe(true);
   });
 
   it('TemplateParam query: пустой SQL — только sqlRequired', () => {

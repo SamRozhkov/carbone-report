@@ -2,6 +2,7 @@
 // и шаблон из заполненного листа. Только карточки: лист меняет автор кнопкой. Раскладку и теги
 // строит сервер, модель задаёт ключ, колонки, группировку и адреса.
 import {
+  type DatasourceKind,
   type EditorDraft,
   parseRange,
   parseRef,
@@ -44,6 +45,8 @@ import type { AgentTools, ToolContext, ToolOutcome } from './tools';
 const NOT_OPEN = 'spreadsheet is not open — ask the author to open the Document tab';
 const NESTED_HINT =
   "build the nested rows in SQL with json_agg(json_build_object(...)), e.g. select contractor, json_agg(json_build_object('date', date, 'sum', amount) order by date) as rows from … group by contractor (amount is a plain row value; no aggregate or OVER inside json_agg — compute a sum or count in a subquery or CTE first), and propose that query first";
+const TRINO_NESTED_HINT =
+  'build the nested rows in SQL with array_agg(CAST(ROW(...) AS ROW(named fields))), naming every field in the ROW type, and propose that query first';
 
 const LIMITS = { header: 20, columns: 20, group: 5, items: 100, width: 50 } as const;
 const SHEET_AGGS = [
@@ -78,7 +81,25 @@ const SHEET_COLUMN_ITEMS = {
   required: ['column', 'label'],
 };
 
-const SPECS: ToolSpec[] = [
+type SheetDialect = DatasourceKind | 'mixed';
+
+const nestedSql = (dialect: SheetDialect) =>
+  dialect === 'mixed'
+    ? 'json_agg for PostgreSQL, FOR JSON PATH for MSSQL, or array_agg(CAST(ROW(...) AS ROW(named fields))) for Trino, according to the selected query datasource'
+    : dialect === 'mssql'
+      ? 'FOR JSON PATH'
+      : dialect === 'trino'
+        ? 'array_agg(CAST(ROW(...) AS ROW(named fields)))'
+        : 'json_agg';
+
+const nestedHint = (dialect: SheetDialect) =>
+  dialect === 'trino'
+    ? TRINO_NESTED_HINT
+    : dialect === 'mixed'
+      ? `build the nested rows with ${nestedSql(dialect)}, and propose that query first`
+      : NESTED_HINT;
+
+const sheetSpecs = (datasourceKind: SheetDialect): ToolSpec[] => [
   {
     type: 'function',
     function: {
@@ -92,8 +113,7 @@ const SPECS: ToolSpec[] = [
     type: 'function',
     function: {
       name: 'propose_sheet',
-      description:
-        'Propose the whole active sheet built from scratch (a card; the author replaces the sheet with a button): optional title, label/value rows above the table, and a table of a list-mode query. The server builds the cells, Carbone tags, number and date formats, totals and subtotals (Carbone aggregators, no Excel formulas). Simple table: key and columns (total optional). Table with subtotals: the query returns one row per group with the group columns and a nested array of rows (json_agg); set group, rows, columns of the nested rows, subtotal and total optional.',
+      description: `Propose the whole active sheet built from scratch (a card; the author replaces the sheet with a button): optional title, label/value rows above the table, and a table of a list-mode query. The server builds the cells, Carbone tags, number and date formats, totals and subtotals (Carbone aggregators, no Excel formulas). Simple table: key and columns (total optional). Table with subtotals: the query returns one row per group with the group columns and a nested array of rows (${nestedSql(datasourceKind)}); set group, rows, columns of the nested rows, subtotal and total optional.`,
       parameters: {
         type: 'object',
         properties: {
@@ -159,8 +179,7 @@ const SPECS: ToolSpec[] = [
     type: 'function',
     function: {
       name: 'propose_sheet_replacements',
-      description:
-        'Turn the filled-in active sheet (an example report with real values) into a template (a card; the author applies chosen items with a button). Row numbers and A1 addresses are as in get_sheet. items: a value in a cell outside the data rows (title, header fields, notes) → Carbone tag, replaced only in that cell. table: the data rows of the example collapse into one repeated row of a list-mode query (the server builds the [i] and [i+1] rows and keeps the formatting of the example); totals: Carbone aggregators in the totals row; grouped: groups with subtotals, the query returns one row per group with the group columns and a nested array of rows (json_agg). If groups are not recognised, describe the table as simple and say so in explanation. Data rows are rebuilt as whole sheet rows: content beside the table in those rows (outside the header width) is lost — if there is any, warn the author in explanation.',
+      description: `Turn the filled-in active sheet (an example report with real values) into a template (a card; the author applies chosen items with a button). Row numbers and A1 addresses are as in get_sheet. items: a value in a cell outside the data rows (title, header fields, notes) → Carbone tag, replaced only in that cell. table: the data rows of the example collapse into one repeated row of a list-mode query (the server builds the [i] and [i+1] rows and keeps the formatting of the example); totals: Carbone aggregators in the totals row; grouped: groups with subtotals, the query returns one row per group with the group columns and a nested array of rows (${nestedSql(datasourceKind)}). If groups are not recognised, describe the table as simple and say so in explanation. Data rows are rebuilt as whole sheet rows: content beside the table in those rows (outside the header width) is lost — if there is any, warn the author in explanation.`,
       parameters: {
         type: 'object',
         properties: {
@@ -238,7 +257,9 @@ const SPECS: ToolSpec[] = [
                       'Query column for every cell of the group row, same positions as columns; an empty string keeps the cell text',
                     items: { type: 'string' },
                   },
-                  rows: str('The query column holding the nested array of rows (json_agg)'),
+                  rows: str(
+                    `The query column holding the nested array of rows (${nestedSql(datasourceKind)})`,
+                  ),
                   columns: {
                     type: 'array',
                     description: 'Optional: if given, must repeat table.columns',
@@ -426,10 +447,11 @@ async function nestedKnown(
   key: string,
   rows: string,
   names: string[],
+  hint: string,
 ): Promise<{ known: QueryProbeColumn[] | null } | { error: string }> {
   const nested = await nestedColumns(c, key, rows);
   if (nested.sampled && nested.columns === null)
-    return { error: `"${rows}" of "${key}" is not a nested array of rows; ${NESTED_HINT}` };
+    return { error: `"${rows}" of "${key}" is not a nested array of rows; ${hint}` };
   // Пустой массив в пробной строке — колонки неизвестны, как без строк.
   const known = nested.sampled && nested.columns?.length ? nested.columns : null;
   if (known) {
@@ -502,9 +524,14 @@ export function createSheetTools(
     draft: EditorDraft;
     snapshot: SheetSnapshot | undefined;
     checkPaths: PathChecker;
+    datasourceKind?: SheetDialect;
   },
 ): AgentTools {
   const { templateId, templateName, checkPaths } = ctx;
+  const dialect = ctx.datasourceKind ?? 'postgresql';
+  const hint = nestedHint(dialect);
+  const errorNestedSql =
+    dialect === 'trino' || dialect === 'mixed' ? nestedSql(dialect) : 'json_agg';
   const TOOL = 'propose_sheet';
 
   /** Простая таблица: колонки и типы — из проверки SQL. */
@@ -549,6 +576,7 @@ export function createSheetTools(
       t.key,
       rows,
       t.columns.map((x) => x.column),
+      hint,
     );
     if ('error' in nested) return nested;
     const { known } = nested;
@@ -603,7 +631,7 @@ export function createSheetTools(
 
     if (!rows) {
       if (group.length)
-        return fail('table.group needs table.rows: the column of nested rows (json_agg)');
+        return fail(`table.group needs table.rows: the column of nested rows (${errorNestedSql})`);
       if (t.subtotal?.length)
         return fail(
           'table.subtotal needs a table with subtotals: set group and rows (the column of nested rows); for a simple table use total',
@@ -758,14 +786,16 @@ export function createSheetTools(
       if (!group.length) return fail('grouped.group: at least one group column must be set');
       const nestedName = g.rows.trim();
       if (!nestedName)
-        return fail('grouped.rows: the query column holding the nested array of rows (json_agg)');
+        return fail(
+          `grouped.rows: the query column holding the nested array of rows (${errorNestedSql})`,
+        );
       const error = await listQueryError(c, REPLACE, t.key, [...group, nestedName]);
       if (error) return fail(error);
       if (group.includes(nestedName))
         return fail(
           `grouped.group: "${nestedName}" is the column of nested rows, not a group column`,
         );
-      const nested = await nestedKnown(c, t.key, nestedName, named);
+      const nested = await nestedKnown(c, t.key, nestedName, named, hint);
       if ('error' in nested) return nested;
       const { known } = nested;
       const subtotal = uniq(g.subtotal);
@@ -1030,5 +1060,5 @@ export function createSheetTools(
     }
   }
 
-  return { specs: SPECS, run };
+  return { specs: sheetSpecs(dialect), run };
 }

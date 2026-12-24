@@ -25,6 +25,7 @@ const ADMIN = { id: 'u1', login: 'admin', role: 'admin' as const };
 const ADMIN_ROW = { ...ADMIN, blocked: false, sessionVersion: 1 };
 const TPL = '11111111-1111-4111-8111-111111111111';
 const DS_A = '22222222-2222-4222-8222-222222222221';
+const DS_B = '22222222-2222-4222-8222-222222222222';
 /** Синтаксически валидный UUID, которого нет в datasources. */
 const DS_MISSING = '22222222-2222-4222-8222-2222222222ee';
 
@@ -64,7 +65,7 @@ function condsOf(cond: unknown): Array<[string, unknown]> {
 }
 
 /** Цепочка select().from(table)…: from фиксирует таблицу, where — условия eq, await отдаёт строки. */
-function fakeDb(rows: TableRows): Db {
+function fakeDb(rows: TableRows, onDatasourceRead: () => void = () => undefined): Db {
   const byTable = new Map<unknown, unknown[]>([
     [users, rows.users ?? []],
     [templates, rows.templates ?? []],
@@ -76,13 +77,22 @@ function fakeDb(rows: TableRows): Db {
   ]);
   const chain = (table: unknown, conds: Array<[string, unknown]>): unknown => {
     const q: Record<string, unknown> = {};
-    q.from = (t: unknown) => chain(t, []);
+    q.from = (t: unknown) => {
+      if (t === datasources) onDatasourceRead();
+      return chain(t, []);
+    };
     for (const m of ['orderBy', 'limit', 'offset', 'for', 'innerJoin', 'leftJoin']) q[m] = () => q;
     q.where = (...cs: unknown[]) => chain(table, [...conds, ...cs.flatMap(condsOf)]);
     q.then = (onF: (v: unknown) => unknown, onR: (e: unknown) => unknown) => {
       const all = byTable.get(table) ?? [];
+      const grouped = new Map<string, unknown[]>();
+      for (const [c, v] of conds) grouped.set(c, [...(grouped.get(c) ?? []), v]);
       const filtered = conds.length
-        ? all.filter((r) => conds.every(([c, v]) => (r as Record<string, unknown>)[c] === v))
+        ? all.filter((r) =>
+            [...grouped].every(([c, values]) =>
+              values.some((v) => (r as Record<string, unknown>)[c] === v),
+            ),
+          )
         : all;
       return Promise.resolve(filtered).then(onF, onR);
     };
@@ -105,10 +115,17 @@ const templateRow = {
   defaultOutput: null,
 };
 
-async function build(datasourcesRows: unknown[] = [{ id: DS_A }]) {
+async function build(
+  datasourcesRows: unknown[] = [{ id: DS_A, kind: 'postgresql' }],
+  onDatasourceRead: () => void = () => undefined,
+) {
+  const db = fakeDb(
+    { users: [ADMIN_ROW], templates: [templateRow], datasources: datasourcesRows },
+    onDatasourceRead,
+  );
   const deps = {
     config: { appSecret: SECRET, cookieSecure: false },
-    db: fakeDb({ users: [ADMIN_ROW], templates: [templateRow], datasources: datasourcesRows }),
+    db,
     storage: {},
   } as unknown as AppDeps;
   const app: App = createFastify();
@@ -145,6 +162,53 @@ describe('PUT /api/templates/:id/queries', () => {
     expect(r.json().error.code).toBe('BAD_REQUEST');
     expect(r.json().error.message).toBe(createTranslator('ru')('errors:notFound.datasource'));
   });
+
+  it('MSSQL: разрешает kinds одним запросом и применяет T-SQL guard к каждому запросу', async () => {
+    let reads = 0;
+    app = await build(
+      [
+        { id: DS_A, kind: 'mssql' },
+        { id: DS_B, kind: 'mssql' },
+      ],
+      () => reads++,
+    );
+    const r = await authorized(app, 'PUT', `/api/templates/${TPL}/queries`, [
+      { key: 'q1', sql: 'select 1 as v', mode: 'list', datasourceId: DS_A },
+      {
+        key: 'q2',
+        sql: "select * from openrowset('SQLNCLI', 'server', 'select 1')",
+        mode: 'list',
+        datasourceId: DS_B,
+      },
+    ]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.message).toContain('openrowset');
+    expect(reads).toBe(1);
+  });
+
+  it('PostgreSQL: конкретный guard сохраняет запрет pg_sleep после generic schema validation', async () => {
+    let reads = 0;
+    app = await build([{ id: DS_A, kind: 'postgresql' }], () => reads++);
+    const r = await authorized(app, 'PUT', `/api/templates/${TPL}/queries`, [
+      { key: 'q1', sql: 'select pg_sleep(1)', mode: 'list', datasourceId: DS_A },
+    ]);
+    expect(r.statusCode).toBe(400);
+    expect(reads).toBe(1);
+  });
+
+  it('Trino: сохранение применяет concrete guard после generic schema validation', async () => {
+    app = await build([{ id: DS_A, kind: 'trino' }]);
+    const r = await authorized(app, 'PUT', `/api/templates/${TPL}/queries`, [
+      {
+        key: 'q1',
+        sql: "SELECT * FROM TABLE(tpch.system.raw_query('SELECT 1'))",
+        mode: 'list',
+        datasourceId: DS_A,
+      },
+    ]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.message).toContain('raw_query');
+  });
 });
 
 describe('PUT /api/templates/:id/params', () => {
@@ -172,6 +236,25 @@ describe('PUT /api/templates/:id/params', () => {
     expect(r.statusCode).toBe(400);
     expect(r.json().error.code).toBe('BAD_REQUEST');
     expect(r.json().error.message).toBe(createTranslator('ru')('errors:notFound.datasource'));
+  });
+
+  it('MSSQL: SQL списка вариантов проверяется T-SQL guard фактического источника', async () => {
+    app = await build([{ id: DS_A, kind: 'mssql' }]);
+    const r = await authorized(app, 'PUT', `/api/templates/${TPL}/params`, [
+      {
+        name: 'reg',
+        label: 'Регион',
+        type: 'query',
+        required: true,
+        defaultValue: null,
+        options: null,
+        sql: "select * from openquery(linked, 'select 1')",
+        datasourceId: DS_A,
+        multiple: false,
+      },
+    ]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.message).toContain('openquery');
   });
 });
 

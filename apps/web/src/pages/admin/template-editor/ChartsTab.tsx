@@ -5,6 +5,7 @@ import {
   type ChartSeries,
   type ChartType,
   type ChartValue,
+  type DatasourceOption,
   MAX_CHART_SERIES,
   MAX_TEMPLATE_CHARTS,
   type RunQueryResult,
@@ -157,7 +158,11 @@ function ColumnSelect({
   );
 }
 
-export function ChartsTab({ template, testParams }: TabProps) {
+export function ChartsTab({
+  template,
+  datasources,
+  testParams,
+}: TabProps & { datasources: DatasourceOption[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
@@ -339,7 +344,11 @@ export function ChartsTab({ template, testParams }: TabProps) {
                 <Select
                   aria-label={t('editor:charts.query')}
                   value={c.query ? [c.query] : []}
-                  options={listQueries.map((q) => ({ value: q.key, content: q.key }))}
+                  options={listQueries.map((q) => ({
+                    value: q.key,
+                    content: q.key,
+                    kind: datasources.find((d) => d.id === q.datasourceId)?.kind,
+                  }))}
                   onUpdate={([v]) => v && update({ query: v })}
                   width={200}
                 />

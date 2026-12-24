@@ -22,12 +22,14 @@ import {
   templates,
 } from '../src/db/schema';
 import {
+  createMssqlDatabase,
   createSourceDatabase,
   createTemplate,
   createTestApp,
   listKeys,
   loginAs,
   multipart,
+  trinoPayload,
   type SourceConn,
   type TestApp,
 } from './helpers';
@@ -42,21 +44,37 @@ let adminB: string;
 let adminBId: string;
 let dsA: string;
 let dsB: string;
+let dsMssqlA: string;
+let dsMssqlB: string;
+let dsTrinoA: string;
+let dsTrinoB: string;
 let src: SourceConn;
+let mssql: SourceConn;
 
-async function createDatasource(t: TestApp, cookie: string, name: string): Promise<string> {
+async function createDatasource(
+  t: TestApp,
+  cookie: string,
+  name: string,
+  kind: 'postgresql' | 'mssql' | 'trino' = 'postgresql',
+): Promise<string> {
+  const connection = kind === 'mssql' ? mssql : src;
   const r = await t.app.inject({
     method: 'POST',
     url: '/api/datasources',
     headers: { cookie },
-    payload: { name, ...src, sslMode: 'disable' },
+    payload:
+      kind === 'trino' ? trinoPayload(name) : { kind, name, ...connection, sslMode: 'disable' },
   });
   if (r.statusCode !== 201) throw new Error(r.body);
   return r.json().id as string;
 }
 
 beforeAll(async () => {
-  [a, b] = await Promise.all([createTestApp(), createTestApp()]);
+  [a, b] = await Promise.all([
+    createTestApp({}, { queryTimeoutMs: 5000 }),
+    createTestApp({}, { queryTimeoutMs: 5000 }),
+  ]);
+  mssql = await createMssqlDatabase();
   adminA = (await loginAs(a, 'admin')).cookie;
   const lb = await loginAs(b, 'admin');
   adminB = lb.cookie;
@@ -64,6 +82,10 @@ beforeAll(async () => {
   src = await createSourceDatabase('select 1');
   dsA = await createDatasource(a, adminA, 'Учёт');
   dsB = await createDatasource(b, adminB, 'Учёт');
+  dsMssqlA = await createDatasource(a, adminA, 'MSSQL', 'mssql');
+  dsMssqlB = await createDatasource(b, adminB, 'MSSQL', 'mssql');
+  dsTrinoA = await createDatasource(a, adminA, 'Trino', 'trino');
+  dsTrinoB = await createDatasource(b, adminB, 'Trino', 'trino');
 });
 afterAll(async () => {
   await Promise.all([a?.close(), b?.close()]);
@@ -589,14 +611,20 @@ describe('перенос шаблонов между средами', () => {
       z.file('manifest.json', JSON.stringify(m));
       const bad = await z.generateAsync({ type: 'nodebuffer' });
       const beforeIds = await dbTemplateIds(b);
-      for (const r of [
-        await preview(b, adminB, bad),
-        await apply(b, adminB, bad, [{ index: 0, action: 'copy', datasourceMap: { Учёт: dsB } }]),
-      ]) {
-        expect(r.statusCode).toBe(400);
-        expect(r.json().error.code).toBe('IMPORT_INVALID');
-        expect(JSON.stringify(r.json())).toContain(found);
+      const previewed = await preview(b, adminB, bad);
+      if (_w === 'параметр') {
+        expect(previewed.statusCode, previewed.body).toBe(200);
+      } else {
+        expect(previewed.statusCode).toBe(400);
+        expect(previewed.json().error.code).toBe('IMPORT_INVALID');
+        expect(JSON.stringify(previewed.json())).toContain(found);
       }
+      const applied = await apply(b, adminB, bad, [
+        { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+      ]);
+      expect(applied.statusCode).toBe(400);
+      expect(applied.json().error.code).toBe('IMPORT_INVALID');
+      expect(JSON.stringify(applied.json())).toContain(found);
       expect(await dbTemplateIds(b)).toEqual(beforeIds);
     },
   );
@@ -1180,5 +1208,162 @@ describe('перенос шаблонов между средами', () => {
     expect(
       await withPages({ format: ru, position: 'bottom-center', skipFirst: false }, false),
     ).toEqual({ format: ru, position: 'bottom-center', skipFirst: false });
+  });
+});
+
+describe('перенос PostgreSQL + MSSQL + Trino', () => {
+  it('preview не блокирует provisional name match, а apply валидирует явный remap', async () => {
+    const sourceId = await createTemplate(a, adminA, dsMssqlA, {
+      queries: [
+        {
+          key: 'q_ms',
+          mode: 'single',
+          sql: 'SELECT [INSERT] AS value FROM (SELECT 7 AS [INSERT]) AS [table]',
+          datasourceId: dsMssqlA,
+        },
+      ],
+    });
+    const exported = await exportZip(a, adminA, [sourceId]);
+    const archive = await JSZip.loadAsync(exported);
+    const manifest = JSON.parse(await archive.file('manifest.json')!.async('string'));
+    manifest.templates[0].datasource.name = 'Учёт';
+    archive.file('manifest.json', JSON.stringify(manifest));
+    const zip = await archive.generateAsync({ type: 'nodebuffer' });
+
+    const previewed = await preview(b, adminB, zip);
+    expect(previewed.statusCode, previewed.body).toBe(200);
+    expect((previewed.json() as ImportPreview).templates[0]).toMatchObject({
+      errors: [],
+      datasources: [{ name: 'Учёт', match: dsB }],
+    });
+    const unsafeApply = await apply(b, adminB, zip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsB } },
+    ]);
+    expect(unsafeApply.statusCode, unsafeApply.body).toBe(400);
+    expect(unsafeApply.json().error.code).toBe('IMPORT_INVALID');
+
+    const imported = await apply(b, adminB, zip, [
+      { index: 0, action: 'copy', datasourceMap: { Учёт: dsMssqlB } },
+    ]);
+    expect(imported.statusCode, imported.body).toBe(200);
+    const id = (imported.json() as ImportResult).templates[0]!.id!;
+    const executed = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: {}, mode: 'data' },
+    });
+    expect(executed.statusCode, executed.body).toBe(200);
+    expect(executed.json().q_ms).toEqual({ value: 7 });
+  });
+
+  it('v2 сохраняет три источника; v1 назначает Trino всем запросам и выполняется', async () => {
+    const sourceId = await createTemplate(a, adminA, dsA, {
+      queries: [
+        { key: 'q_pg', mode: 'single', sql: 'SELECT 1 AS x', datasourceId: dsA },
+        { key: 'q_ms', mode: 'single', sql: 'SELECT 2 AS x', datasourceId: dsMssqlA },
+        { key: 'q_trino', mode: 'single', sql: 'SELECT 3 AS x', datasourceId: dsTrinoA },
+      ],
+      params: [
+        {
+          name: 'trino_value',
+          label: 'Trino value',
+          type: 'query',
+          required: false,
+          defaultValue: null,
+          options: null,
+          sql: "SELECT 3 AS value, 'TRINO' AS label",
+          datasourceId: dsTrinoA,
+          multiple: false,
+        },
+      ],
+    });
+    const zip = await exportZip(a, adminA, [sourceId]);
+    const v2Preview = (await preview(b, adminB, zip)).json() as ImportPreview;
+    expect(v2Preview.templates[0]!.datasources.map((d) => d.name)).toEqual([
+      'Учёт',
+      'MSSQL',
+      'Trino',
+    ]);
+    expect(v2Preview.templates[0]!.errors).toEqual([]);
+
+    const importedV2 = await apply(b, adminB, zip, [
+      {
+        index: 0,
+        action: 'copy',
+        datasourceMap: { Учёт: dsB, MSSQL: dsMssqlB, Trino: dsTrinoB },
+      },
+    ]);
+    expect(importedV2.statusCode, importedV2.body).toBe(200);
+    const v2Id = (importedV2.json() as ImportResult).templates[0]!.id!;
+    const v2Queries = await b.deps.db
+      .select({ key: templateQueries.key, datasourceId: templateQueries.datasourceId })
+      .from(templateQueries)
+      .where(eq(templateQueries.templateId, v2Id))
+      .orderBy(asc(templateQueries.sortOrder));
+    expect(v2Queries).toEqual([
+      { key: 'q_pg', datasourceId: dsB },
+      { key: 'q_ms', datasourceId: dsMssqlB },
+      { key: 'q_trino', datasourceId: dsTrinoB },
+    ]);
+    const v2Params = await b.deps.db
+      .select({ datasourceId: templateParams.datasourceId })
+      .from(templateParams)
+      .where(eq(templateParams.templateId, v2Id));
+    expect(v2Params).toEqual([{ datasourceId: dsTrinoB }]);
+    const executedV2 = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${v2Id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: { trino_value: 3 }, mode: 'data' },
+    });
+    expect(executedV2.statusCode, executedV2.body).toBe(200);
+    expect(executedV2.json()).toMatchObject({
+      q_pg: { x: 1 },
+      q_ms: { x: 2 },
+      q_trino: { x: 3 },
+    });
+
+    const legacyZip = await JSZip.loadAsync(zip);
+    const legacy = JSON.parse(await legacyZip.file('manifest.json')!.async('string'));
+    legacy.formatVersion = 1;
+    const legacyTemplate = legacy.templates[0];
+    legacyTemplate.datasource.name = 'Trino';
+    delete legacyTemplate.extraDatasources;
+    for (const query of legacyTemplate.queries) delete query.datasource;
+    for (const param of legacyTemplate.params) delete param.datasource;
+    legacyZip.file('manifest.json', JSON.stringify(legacy));
+    const v1 = await legacyZip.generateAsync({ type: 'nodebuffer' });
+    const v1Preview = (await preview(b, adminB, v1)).json() as ImportPreview;
+    expect(v1Preview.templates[0]!.datasources.map((d) => d.name)).toEqual(['Trino']);
+    expect(v1Preview.templates[0]!.errors).toEqual([]);
+
+    const importedV1 = await apply(b, adminB, v1, [
+      { index: 0, action: 'copy', datasourceMap: { Trino: dsTrinoB } },
+    ]);
+    expect(importedV1.statusCode, importedV1.body).toBe(200);
+    const v1Id = (importedV1.json() as ImportResult).templates[0]!.id!;
+    const v1Queries = await b.deps.db
+      .select({ key: templateQueries.key, datasourceId: templateQueries.datasourceId })
+      .from(templateQueries)
+      .where(eq(templateQueries.templateId, v1Id))
+      .orderBy(asc(templateQueries.sortOrder));
+    expect(v1Queries).toEqual([
+      { key: 'q_pg', datasourceId: dsTrinoB },
+      { key: 'q_ms', datasourceId: dsTrinoB },
+      { key: 'q_trino', datasourceId: dsTrinoB },
+    ]);
+    const executedV1 = await b.app.inject({
+      method: 'POST',
+      url: `/api/templates/${v1Id}/preview`,
+      headers: { cookie: adminB },
+      payload: { params: { trino_value: 3 }, mode: 'data' },
+    });
+    expect(executedV1.statusCode, executedV1.body).toBe(200);
+    expect(executedV1.json()).toMatchObject({
+      q_pg: { x: 1 },
+      q_ms: { x: 2 },
+      q_trino: { x: 3 },
+    });
   });
 });

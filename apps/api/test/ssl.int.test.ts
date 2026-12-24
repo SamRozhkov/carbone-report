@@ -1,6 +1,6 @@
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { testConnection } from '../src/modules/datasources/pools';
+import { testConnection } from '../src/modules/datasources/postgresql/connection';
 
 let pg: StartedTestContainer;
 let ca: string;

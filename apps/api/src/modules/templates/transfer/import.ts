@@ -10,7 +10,12 @@ import type {
   TransferParam,
   TransferTemplate,
 } from '@carbone-reports/shared/template-transfer';
-import { normalizePdfOptions, type PdfOptions, type TemplateParam } from '@carbone-reports/shared';
+import {
+  normalizePdfOptions,
+  type DatasourceKind,
+  type PdfOptions,
+  type TemplateParam,
+} from '@carbone-reports/shared';
 import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import {
   categories,
@@ -27,13 +32,14 @@ import {
 } from '../../../db/schema';
 import type { AppDeps } from '../../../deps';
 import { PAGE_FORMATS, type Locale } from '@carbone-reports/shared/i18n';
-import { AppError, badRequest, conflict, forbidden, translateMsg } from '../../../lib/errors';
+import { AppError, badRequest, conflict, forbidden, text, translateMsg } from '../../../lib/errors';
 import type { SessionUser } from '../../auth/session';
 import { editableTemplates, NO_EDIT_RIGHT } from '../../access/permissions';
 import { activeLock, lockAlive } from '../../edit-lock/service';
 import { orderParams } from '../../queries/param-deps';
 import { checkParamDefaults } from '../../queries/params';
 import {
+  assertDatasourceSqlReadOnly,
   discardUncommittedFile,
   templateAttachmentPath,
   templateDir,
@@ -104,6 +110,10 @@ export interface ImportLookup {
   groupsByLower: Map<string, string>;
   /** id категорий по имени в нижнем регистре. */
   categoriesByLower: Map<string, string>;
+}
+
+interface ImportLookupWithKinds extends ImportLookup {
+  datasourceKindsById: Map<string, DatasourceKind>;
 }
 
 /** План (предпросмотр) — чистая функция от манифеста и того, что есть в среде. */
@@ -269,7 +279,7 @@ async function loadLookup(
   deps: ImportDeps,
   manifest: TransferManifest,
   actor: SessionUser,
-): Promise<ImportLookup> {
+): Promise<ImportLookupWithKinds> {
   const { db } = deps;
   const ts = manifest.templates;
   const lower = (xs: string[]) => [...new Set(xs.map((x) => x.toLowerCase()))];
@@ -292,7 +302,7 @@ async function loadLookup(
       )
       .orderBy(desc(templates.updatedAt), templates.id),
     db
-      .select({ id: datasources.id, name: datasources.name })
+      .select({ id: datasources.id, name: datasources.name, kind: datasources.kind })
       .from(datasources)
       .where(
         inArray(datasources.name, [
@@ -337,7 +347,40 @@ async function loadLookup(
     datasourcesByName,
     groupsByLower: new Map(gs.map((g) => [g.name.toLowerCase(), g.id])),
     categoriesByLower: new Map(cs.map((c) => [c.name.toLowerCase(), c.id])),
+    datasourceKindsById: new Map(ds.map((d) => [d.id, d.kind])),
   };
+}
+
+function assertImportSqlReadOnly(
+  manifest: TransferManifest,
+  r: Pick<ResolvedDecision, 'index' | 'name' | 'datasourceMap'>,
+  datasourceKinds: ReadonlyMap<string, DatasourceKind>,
+  locale: Locale,
+): void {
+  const template = manifest.templates[r.index]!;
+  try {
+    for (const q of template.queries) {
+      const id = r.datasourceMap[q.datasource ?? template.datasource.name];
+      const kind = id ? datasourceKinds.get(id) : undefined;
+      if (!kind) continue;
+      assertDatasourceSqlReadOnly(q.sql, kind, text('sql.query', { key: q.key }));
+    }
+    for (const p of template.params) {
+      if (p.type !== 'query') continue;
+      const id = r.datasourceMap[p.datasource ?? template.datasource.name];
+      const kind = id ? datasourceKinds.get(id) : undefined;
+      if (!kind) continue;
+      assertDatasourceSqlReadOnly(p.sql!, kind, text('sql.param', { label: p.label }));
+    }
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'BAD_REQUEST') {
+      throw importInvalid('import.templateError', {
+        template: r.name,
+        message: err.textIn(locale),
+      });
+    }
+    throw err;
+  }
 }
 
 /** Предпросмотр загрузки (§33.2): ничего не меняет. */
@@ -348,11 +391,9 @@ export async function previewImport(
   locale: Locale = 'ru',
 ): Promise<ImportPreview> {
   const { manifest } = await readTransferArchive(zip);
-  return {
-    appVersion: manifest.appVersion,
-    exportedAt: manifest.exportedAt,
-    templates: planImport(manifest, await loadLookup(deps, manifest, actor), actor, locale),
-  };
+  const lookup = await loadLookup(deps, manifest, actor);
+  const templates = planImport(manifest, lookup, actor, locale);
+  return { appVersion: manifest.appVersion, exportedAt: manifest.exportedAt, templates };
 }
 
 /**
@@ -412,7 +453,10 @@ export async function applyImport(
   const wantedDs = [...new Set(decisions.flatMap((d) => Object.values(d.datasourceMap ?? {})))];
   const [dsRows, nameRows] = await Promise.all([
     wantedDs.length
-      ? db.select({ id: datasources.id }).from(datasources).where(inArray(datasources.id, wantedDs))
+      ? db
+          .select({ id: datasources.id, kind: datasources.kind })
+          .from(datasources)
+          .where(inArray(datasources.id, wantedDs))
       : [],
     db.select({ name: templates.name }).from(templates),
   ]);
@@ -424,6 +468,10 @@ export async function applyImport(
   });
   if (resolved.every((r) => r.action === 'skip')) {
     return { templates: resolved.map((r) => ({ ...result(r), id: null })) };
+  }
+  const datasourceKinds = new Map(dsRows.map((r) => [r.id, r.kind]));
+  for (const r of resolved) {
+    if (r.action !== 'skip') assertImportSqlReadOnly(manifest, r, datasourceKinds, locale);
   }
 
   const created: string[] = [];

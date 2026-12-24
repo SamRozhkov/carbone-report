@@ -876,11 +876,11 @@ describe('resolveDecisions', () => {
 
 // ---- Применение: отображение имён подключений в id ----
 
-function fakeImportDb() {
+function fakeImportDb(kind: 'postgresql' | 'mssql' | 'trino' = 'postgresql') {
   const journal = new Map<unknown, unknown[]>();
   const sourceRows = [
-    { id: '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90', name: 'src' },
-    { id: '4a3c9d2f-1e5b-4c8e-ad66-3b2f7e9d8a01', name: 'warehouse' },
+    { id: '3f2b8c1e-0d4a-4b7e-9c55-2a1f6e8d7b90', name: 'src', kind },
+    { id: '4a3c9d2f-1e5b-4c8e-ad66-3b2f7e9d8a01', name: 'warehouse', kind },
   ];
   const chain = (rows: unknown[]) => {
     const c: Record<string, unknown> = {};
@@ -979,6 +979,29 @@ describe('applyImport', () => {
       expect.objectContaining({ key: 'rows', datasourceId: WAREHOUSE }),
     ]);
     expect(inserted(templates)).toEqual([expect.objectContaining({ datasourceId: SRC })]);
+  });
+
+  it('Trino: import применяет concrete guard после generic manifest validation', async () => {
+    const m = manifestFor([DOC]);
+    m.templates[0]!.queries = [
+      {
+        key: 'rows',
+        sql: "SELECT * FROM TABLE(tpch.system.query('SELECT 1'))",
+        mode: 'list',
+        sortOrder: 0,
+        datasource: null,
+      },
+    ];
+    const { deps, inserted } = fakeImportDb('trino');
+    await expect(
+      applyImport(
+        deps,
+        zipFor(m),
+        [{ index: 0, action: 'create', datasourceMap: { src: SRC } }],
+        actor,
+      ),
+    ).rejects.toMatchObject({ code: 'IMPORT_INVALID' });
+    expect(inserted(templateQueries)).toEqual([]);
   });
 });
 

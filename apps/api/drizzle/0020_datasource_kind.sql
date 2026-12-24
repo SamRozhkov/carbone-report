@@ -1,0 +1,2 @@
+ALTER TABLE "datasources" ADD COLUMN "kind" text DEFAULT 'postgresql' NOT NULL;--> statement-breakpoint
+ALTER TABLE "datasources" ADD CONSTRAINT "datasources_kind_check" CHECK ("datasources"."kind" in ('postgresql', 'mssql'));

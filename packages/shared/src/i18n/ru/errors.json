@@ -196,6 +196,7 @@
     "param": "параметр \"{{label}}\"",
     "readOnly": "{{what}}: запись запрещена — запросы выполняются только на чтение",
     "notReadOnly": "{{what}}: разрешены только запросы на чтение (SELECT); найдено: {{found}}",
+    "tooManyInputs": "SQL Server допускает не больше 2100 параметров в одном операторе",
     "error": "{{what}}: {{message}}",
     "errorHint": "{{what}}: {{message}} ({{hint}})",
     "txForbidden": "{{what}}: управление транзакциями запрещено",

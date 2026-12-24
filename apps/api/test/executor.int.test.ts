@@ -2,7 +2,9 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Deadline } from '../src/lib/deadline';
 import { AppError } from '../src/lib/errors';
-import { poolConfig } from '../src/modules/datasources/pools';
+import type { SourceAdapter } from '../src/modules/datasources/adapter';
+import { poolConfig } from '../src/modules/datasources/postgresql/connection';
+import { withPostgresqlReadOnly } from '../src/modules/datasources/postgresql';
 import { previewQuery, runQueries, type SourceResolver } from '../src/modules/queries/executor';
 import { createSourceDatabase } from './helpers';
 
@@ -14,11 +16,19 @@ const limits = { timeoutMs: 1000, maxRows: 5 };
 // В файле одна тестовая БД: исполнитель обязан запросить у резолвера подключение каждого запроса.
 const DS_MAIN = '11111111-1111-1111-1111-111111111111';
 
-/** Резолвер тестового источника: возвращает пул только для подключения запросов этого файла. */
+const sourceAdapter = (pool: pg.Pool): SourceAdapter => ({
+  kind: 'postgresql',
+  testConnection: async () => ({ ok: true }),
+  withReadOnly: (sourceName, timeoutMs, fn) =>
+    withPostgresqlReadOnly(pool, sourceName, timeoutMs, fn),
+  close: async () => {},
+});
+
+/** Резолвер тестового источника: возвращает адаптер только для подключения запросов этого файла. */
 const src = (p: pg.Pool, name = 'src'): SourceResolver => ({
   get: async (id) => {
     if (id !== DS_MAIN) throw new Error(`неизвестное подключение в тесте: ${id}`);
-    return { pool: p, name };
+    return { adapter: sourceAdapter(p), name };
   },
 });
 
@@ -401,7 +411,9 @@ describe('целостность транзакции', () => {
   }, 10_000);
 
   it('previewQuery: commit → SQL_ERROR', async () => {
-    const e = await err(previewQuery(pool, 'src', 'commit', {}, { ...limits, previewRows: 3 }));
+    const e = await err(
+      previewQuery(sourceAdapter(pool), 'src', 'commit', {}, { ...limits, previewRows: 3 }),
+    );
     expect([e.code, e.message]).toEqual([
       'SQL_ERROR',
       'запрос "preview": разрешены только запросы на чтение (SELECT); найдено: COMMIT',
@@ -476,7 +488,7 @@ describe('устойчивость', () => {
 describe('previewQuery', () => {
   it('возвращает не больше previewRows строк и флаг truncated', async () => {
     const r = await previewQuery(
-      pool,
+      sourceAdapter(pool),
       'src',
       'select n from big order by n',
       {},
@@ -485,7 +497,13 @@ describe('previewQuery', () => {
     expect(r).toEqual({ columns: ['n'], rows: [{ n: 1 }, { n: 2 }, { n: 3 }], truncated: true });
   });
   it('truncated=false, если строк меньше лимита', async () => {
-    const r = await previewQuery(pool, 'src', 'select 1 as a', {}, { ...limits, previewRows: 3 });
+    const r = await previewQuery(
+      sourceAdapter(pool),
+      'src',
+      'select 1 as a',
+      {},
+      { ...limits, previewRows: 3 },
+    );
     expect(r.truncated).toBe(false);
   });
 });

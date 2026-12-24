@@ -1,4 +1,6 @@
 import {
+  checkReadOnlySql,
+  type DatasourceKind,
   outputFormatsFor,
   PdfOptions,
   type TemplateAdminDetails,
@@ -13,10 +15,11 @@ import {
   type TemplateQuery,
   type TemplateSummary,
 } from '@carbone-reports/shared';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import {
   categories,
+  datasources,
   templateAttachments,
   templateCharts,
   templateParams,
@@ -26,7 +29,7 @@ import {
   type TemplateRow,
 } from '../../db/schema';
 import type { AppDeps, TemplateFileRef } from '../../deps';
-import { notFound } from '../../lib/errors';
+import { badRequest, notFound, text, type Msg } from '../../lib/errors';
 import { paramRefs } from '../queries/param-deps';
 import type { Storage } from '../../lib/storage';
 import { STORAGE_REMOVE_LOCK_KEY } from '../../lib/storage-gate';
@@ -88,6 +91,55 @@ export async function loadTemplate(db: Db, id: string): Promise<TemplateRow> {
 }
 
 export type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+export function assertDatasourceSqlReadOnly(
+  sqlText: string,
+  kind: DatasourceKind,
+  what: Msg,
+): void {
+  const result = checkReadOnlySql(sqlText, kind);
+  if (!result.ok) throw badRequest('sql.notReadOnly', { what, found: result.found });
+}
+
+export async function assertTemplateSqlReadOnly(
+  db: Db,
+  input: {
+    datasourceId?: string;
+    queries?: TemplateQuery[];
+    params?: TemplateParam[];
+  },
+): Promise<void> {
+  const statements: { datasourceId: string; sql: string; what: Msg }[] = [];
+  for (const q of input.queries ?? []) {
+    statements.push({
+      datasourceId: q.datasourceId,
+      sql: q.sql,
+      what: text('sql.query', { key: q.key }),
+    });
+  }
+  for (const p of input.params ?? []) {
+    if (p.type === 'query') {
+      statements.push({
+        datasourceId: p.datasourceId!,
+        sql: p.sql!,
+        what: text('sql.param', { label: p.label }),
+      });
+    }
+  }
+  const ids = [...new Set([input.datasourceId, ...statements.map((s) => s.datasourceId)])].filter(
+    (id): id is string => id !== undefined,
+  );
+  if (!ids.length) return;
+  const rows = await db
+    .select({ id: datasources.id, kind: datasources.kind })
+    .from(datasources)
+    .where(inArray(datasources.id, ids));
+  const kinds = new Map(rows.map((r) => [r.id, r.kind]));
+  for (const id of ids) if (!kinds.has(id)) throw badRequest('notFound.datasource');
+  for (const s of statements) {
+    assertDatasourceSqlReadOnly(s.sql, kinds.get(s.datasourceId)!, s.what);
+  }
+}
 
 /** Блокирует строку шаблона до конца транзакции: сохранения запросов и графиков идут по очереди. */
 export async function lockTemplate(tx: DbTx, id: string): Promise<void> {

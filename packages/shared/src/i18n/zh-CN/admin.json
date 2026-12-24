@@ -89,6 +89,10 @@
     "empty": "暂无模板"
   },
   "datasources": {
+    "kind": "类型",
+    "kind_postgresql": "PostgreSQL",
+    "kind_mssql": "Microsoft SQL Server",
+    "kind_trino": "Trino",
     "address": "地址",
     "dbUser": "数据库用户",
     "sslVerified": "SSL，已验证",
@@ -100,10 +104,15 @@
   "dsDialog": {
     "titleEdit": "数据源",
     "titleNew": "新建数据源",
+    "kind": "数据源类型",
     "host": "主机",
     "port": "端口",
     "portRequired": "请输入端口",
     "database": "数据库",
+    "catalog": "目录",
+    "schema": "模式（可选）",
+    "passwordOptional": "密码（可选）",
+    "clearPassword": "删除已保存的密码",
     "sslNone": "不使用 SSL",
     "sslRequire": "SSL（不验证证书）",
     "sslVerify": "SSL（验证证书）",

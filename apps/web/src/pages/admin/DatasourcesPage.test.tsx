@@ -5,6 +5,7 @@ import { adminMe, mockApi, renderRoute } from '../../test/utils';
 
 const ds = {
   id: 'd1',
+  kind: 'postgresql',
   name: 'Склад',
   host: 'db',
   port: 5432,
@@ -47,6 +48,7 @@ describe('DatasourcesPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Проверить соединение' }));
     expect(await within(dialog).findByText('Соединение установлено')).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/api/datasources/test')?.body).toEqual({
+      kind: 'postgresql',
       name: 'Склад',
       host: 'db',
       port: 5432,
@@ -87,6 +89,38 @@ describe('DatasourcesPage', () => {
     const body = calls.find((c) => c.method === 'PATCH')?.body as Record<string, unknown>;
     expect(body).not.toHaveProperty('password');
     expect(body.name).toBe('Склад 2');
+  });
+
+  it('список показывает тип PostgreSQL, Microsoft SQL Server и Trino с catalog/schema', async () => {
+    mockApi([
+      adminMe,
+      {
+        path: '/api/datasources',
+        body: [
+          ds,
+          { ...ds, id: 'd2', kind: 'mssql', name: 'Аналитика', port: 1433 },
+          {
+            ...ds,
+            id: 'd3',
+            kind: 'trino',
+            name: 'Trino TPCH',
+            host: 'coordinator',
+            port: 8080,
+            database: null,
+            catalog: 'tpch',
+            schema: 'tiny',
+          },
+        ],
+      },
+    ]);
+    renderRoute('/admin/datasources');
+    const pg = (await screen.findByText('Склад')).closest('tr')!;
+    const ms = (await screen.findByText('Аналитика')).closest('tr')!;
+    const trino = (await screen.findByText('Trino TPCH')).closest('tr')!;
+    expect(within(pg).getByText('PostgreSQL')).toBeInTheDocument();
+    expect(within(ms).getByText('Microsoft SQL Server')).toBeInTheDocument();
+    expect(within(trino).getByText('Trino')).toBeInTheDocument();
+    expect(within(trino).getByText('coordinator:8080/tpch/tiny')).toBeInTheDocument();
   });
 
   it('удаление используемого источника → сообщение сервера', async () => {
@@ -198,6 +232,7 @@ describe('DatasourcesPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Проверить соединение' }));
     expect(await within(dialog).findByText('Соединение установлено')).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/api/datasources/test')?.body).toEqual({
+      kind: 'postgresql',
       name: 'Склад',
       host: 'db2',
       port: 5432,

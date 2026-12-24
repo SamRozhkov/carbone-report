@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { checkQuery } from '../src/modules/queries/executor';
+import sql from 'mssql';
+import { withPostgresqlReadOnly } from '../src/modules/datasources/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  createMssqlDatabase,
   createSourceDatabase,
   createTemplate,
   createTestApp,
@@ -15,7 +17,10 @@ let t: TestApp;
 let editor: string;
 let plainUser: string;
 let tpl: string;
+let mssqlTpl: string;
 let admin: SourceConn;
+let mssql: SourceConn;
+let mssqlPool: sql.ConnectionPool;
 // Роли общие для кластера и переживают тесты: имя уникально, в afterAll роль удаляется.
 const role = `ds_limited_${randomUUID().slice(0, 8)}`;
 
@@ -26,6 +31,7 @@ const post = (url: string, payload: object, cookie: string) =>
 
 beforeAll(async () => {
   t = await createTestApp();
+  mssql = await createMssqlDatabase();
   editor = (await loginAs(t, 'admin')).cookie;
   plainUser = (await loginAs(t, 'user')).cookie;
   admin = await createSourceDatabase(`
@@ -52,10 +58,48 @@ beforeAll(async () => {
   );
   expect(ds.statusCode, ds.body).toBe(201);
   tpl = await createTemplate(t, editor, ds.json().id as string, { public: true });
+
+  mssqlPool = new sql.ConnectionPool({
+    server: mssql.host,
+    port: mssql.port,
+    database: mssql.database,
+    user: mssql.username,
+    password: mssql.password,
+    options: { encrypt: false },
+  });
+  await mssqlPool.connect();
+  await mssqlPool.request().query('CREATE SCHEMA sales');
+  await mssqlPool.request().query(`
+    CREATE TABLE sales.company (id INT PRIMARY KEY, name NVARCHAR(40) NOT NULL);
+    CREATE TABLE sales.orders (
+      id INT PRIMARY KEY,
+      company_id INT NULL REFERENCES sales.company(id),
+      total DECIMAL(12,2) NULL
+    );
+    EXEC sp_addextendedproperty
+      @name = N'MS_Description', @value = N'Покупатели',
+      @level0type = N'SCHEMA', @level0name = N'sales',
+      @level1type = N'TABLE', @level1name = N'company';
+    EXEC sp_addextendedproperty
+      @name = N'MS_Description', @value = N'Название',
+      @level0type = N'SCHEMA', @level0name = N'sales',
+      @level1type = N'TABLE', @level1name = N'company',
+      @level2type = N'COLUMN', @level2name = N'name';
+    INSERT INTO sales.company VALUES (1, N'ООО Ромашка');
+    INSERT INTO sales.orders VALUES (10, 1, 99.95);
+  `);
+  const mssqlDs = await post(
+    '/api/datasources',
+    { kind: 'mssql', name: 'mssql-schema', ...mssql, sslMode: 'disable' },
+    editor,
+  );
+  expect(mssqlDs.statusCode, mssqlDs.body).toBe(201);
+  mssqlTpl = await createTemplate(t, editor, mssqlDs.json().id as string);
 });
 
 afterAll(async () => {
   await t.close();
+  await mssqlPool?.close();
   const c = new pg.Client({ ...admin, user: admin.username });
   try {
     await c.connect();
@@ -242,14 +286,17 @@ describe('схема источника и проверка SQL', () => {
   });
 
   it('проверка SQL без параметров идёт расширенным протоколом', async () => {
-    const real = await t.deps.sources.get(
-      (await t.deps.db.query.templates.findFirst({ where: (x, { eq }) => eq(x.id, tpl) }))!
-        .datasourceId,
-    );
+    const raw = new pg.Pool({
+      host: admin.host,
+      port: admin.port,
+      database: admin.database,
+      user: role,
+      password: 'pw',
+    });
     const modes: unknown[] = [];
     const pool = {
       connect: async () => {
-        const client = await real.pool.connect();
+        const client = await raw.connect();
         const q = client.query.bind(client) as (...a: unknown[]) => unknown;
         (client as unknown as { query: unknown }).query = (...a: unknown[]) => {
           const c = a[0] as { text?: string; queryMode?: string };
@@ -258,9 +305,78 @@ describe('схема источника и проверка SQL', () => {
         };
         return client;
       },
-    } as unknown as Parameters<typeof checkQuery>[0];
-    const r = await checkQuery(pool, 'x', 'select id from company', 5000, 'ru');
-    expect(r).toEqual({ ok: true, columns: [{ name: 'id', type: 'integer' }] });
-    expect(modes).toEqual(['extended']);
+    } as unknown as pg.Pool;
+    try {
+      const r = await withPostgresqlReadOnly(pool, 'x', 5000, (session) =>
+        session.check({ sql: 'select id from company', locale: 'ru' }),
+      );
+      expect(r).toEqual({ ok: true, columns: [{ name: 'id', type: 'integer' }] });
+      expect(modes).toEqual(['extended']);
+    } finally {
+      await raw.end();
+    }
+  });
+});
+
+describe('реальная схема MSSQL', () => {
+  it('список и описание: comments, PK/FK, типы и nullability', async () => {
+    const list = await get(`/api/templates/${mssqlTpl}/schema/tables`, editor);
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json()).toEqual({
+      total: 2,
+      tables: [
+        { schema: 'sales', name: 'company', kind: 'table', comment: 'Покупатели' },
+        { schema: 'sales', name: 'orders', kind: 'table', comment: null },
+      ],
+    });
+    expect(
+      (await get(`/api/templates/${mssqlTpl}/schema/tables?search=ПОКУП`, editor)).json().tables,
+    ).toEqual([{ schema: 'sales', name: 'company', kind: 'table', comment: 'Покупатели' }]);
+
+    const company = await get(`/api/templates/${mssqlTpl}/schema/tables/sales.company`, editor);
+    expect(company.statusCode, company.body).toBe(200);
+    expect(company.json()).toEqual({
+      schema: 'sales',
+      name: 'company',
+      kind: 'table',
+      comment: 'Покупатели',
+      columns: [
+        { name: 'id', type: 'int', notNull: true, comment: null },
+        { name: 'name', type: 'nvarchar(40)', notNull: true, comment: 'Название' },
+      ],
+      primaryKey: ['id'],
+      foreignKeys: [],
+    });
+    const orders = await get(`/api/templates/${mssqlTpl}/schema/tables/sales.orders`, editor);
+    expect(orders.json().foreignKeys).toEqual([
+      {
+        columns: ['company_id'],
+        references: { schema: 'sales', table: 'company', columns: ['id'] },
+      },
+    ]);
+  });
+
+  it('check и probe используют TOP и не отдают значения строк', async () => {
+    const checked = await post(
+      `/api/templates/${mssqlTpl}/queries/check`,
+      { sql: 'SELECT id, name FROM sales.company WHERE id = :id;' },
+      editor,
+    );
+    expect(checked.statusCode, checked.body).toBe(200);
+    expect(checked.json()).toEqual({
+      ok: true,
+      columns: [
+        { name: 'id', type: 'int' },
+        { name: 'name', type: 'nvarchar' },
+      ],
+    });
+    const probed = await post(
+      `/api/templates/${mssqlTpl}/queries/probe`,
+      { sql: 'SELECT id, total FROM sales.orders' },
+      editor,
+    );
+    expect(probed.statusCode, probed.body).toBe(200);
+    expect(probed.json()).toEqual({ ok: true, sampled: true, nested: [] });
+    expect(probed.body).not.toContain('99.95');
   });
 });

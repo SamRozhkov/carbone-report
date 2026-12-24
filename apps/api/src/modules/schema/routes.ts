@@ -1,13 +1,42 @@
 // Схема источника, проверка SQL и пробная строка для авторов шаблонов (§51.2, §53.2).
-import { CheckQueryBody, IdParams } from '@carbone-reports/shared';
+import {
+  CheckQueryBody,
+  checkReadOnlySql,
+  type DatasourceKind,
+  IdParams,
+} from '@carbone-reports/shared';
+import type { Locale } from '@carbone-reports/shared/i18n';
 import { z } from 'zod';
 import type { App } from '../../app';
 import type { AppDeps } from '../../deps';
-import { notFound } from '../../lib/errors';
+import { AppError, notFound, text, translateMsg } from '../../lib/errors';
 import type { Guards } from '../auth/guards';
-import { checkQuery, probeQuery, withReadOnly } from '../queries/executor';
+import { parseSqlParams, SqlParamError } from '../queries/sql-params';
 import { loadTemplate } from '../templates/service';
-import { describeTable, listTables } from './introspect';
+
+function preflightDraft(
+  sql: string,
+  locale: Locale,
+  kind: DatasourceKind,
+): { ok: false; error: string } | undefined {
+  const what = text('sql.check');
+  try {
+    const result = checkReadOnlySql(sql, kind);
+    if (!result.ok)
+      throw new AppError('SQL_ERROR', 400, {
+        key: 'sql.notReadOnly',
+        params: { what, found: result.found },
+      });
+    parseSqlParams(sql);
+    return undefined;
+  } catch (e) {
+    if (e instanceof SqlParamError)
+      return { ok: false, error: translateMsg(locale, { key: e.key }) };
+    if (e instanceof AppError && (e.code === 'SQL_ERROR' || e.code === 'TIMEOUT'))
+      return { ok: false, error: e.textIn(locale) };
+    throw e;
+  }
+}
 
 export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): void {
   const pre = { preHandler: guards.requireTemplateEdit };
@@ -28,8 +57,8 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
       },
     },
     async (req) => {
-      const { pool, name } = await source(req.params.id, req.query.datasourceId);
-      return withReadOnly(pool, name, timeout, (tx) => listTables(tx.client, req.query.search));
+      const { adapter, name } = await source(req.params.id, req.query.datasourceId);
+      return adapter.withReadOnly(name, timeout, (session) => session.listTables(req.query.search));
     },
   );
 
@@ -43,9 +72,9 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
       },
     },
     async (req) => {
-      const { pool, name } = await source(req.params.id, req.query.datasourceId);
-      const t = await withReadOnly(pool, name, timeout, (tx) =>
-        describeTable(tx.client, req.params.name),
+      const { adapter, name } = await source(req.params.id, req.query.datasourceId);
+      const t = await adapter.withReadOnly(name, timeout, (session) =>
+        session.describeTable(req.params.name),
       );
       if (!t) throw notFound('table');
       return t;
@@ -56,8 +85,12 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
     '/api/templates/:id/queries/check',
     { ...pre, schema: { params: IdParams, body: CheckQueryBody } },
     async (req) => {
-      const { pool, name } = await source(req.params.id, req.body.datasourceId);
-      return checkQuery(pool, name, req.body.sql, timeout, req.locale);
+      const { adapter, name } = await source(req.params.id, req.body.datasourceId);
+      const invalid = preflightDraft(req.body.sql, req.locale, adapter.kind);
+      if (invalid) return invalid;
+      return adapter.withReadOnly(name, timeout, (session) =>
+        session.check({ sql: req.body.sql, locale: req.locale }),
+      );
     },
   );
 
@@ -66,8 +99,12 @@ export function registerSchemaRoutes(app: App, deps: AppDeps, guards: Guards): v
     '/api/templates/:id/queries/probe',
     { ...pre, schema: { params: IdParams, body: CheckQueryBody } },
     async (req) => {
-      const { pool, name } = await source(req.params.id, req.body.datasourceId);
-      return probeQuery(pool, name, req.body.sql, timeout, req.locale);
+      const { adapter, name } = await source(req.params.id, req.body.datasourceId);
+      const invalid = preflightDraft(req.body.sql, req.locale, adapter.kind);
+      if (invalid) return invalid;
+      return adapter.withReadOnly(name, timeout, (session) =>
+        session.probe({ sql: req.body.sql, locale: req.locale }),
+      );
     },
   );
 }

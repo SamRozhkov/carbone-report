@@ -283,7 +283,11 @@ export function DataTab({
                 <Select
                   aria-label={t('editor:data.datasource')}
                   value={[current.datasourceId]}
-                  options={datasources.map((d) => ({ value: d.id, content: d.name }))}
+                  options={datasources.map((d) => ({
+                    value: d.id,
+                    content: d.name,
+                    kind: d.kind,
+                  }))}
                   onUpdate={([v]) => v && update({ datasourceId: v })}
                   width={200}
                 />

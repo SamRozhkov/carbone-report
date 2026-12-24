@@ -69,9 +69,11 @@ export function TemplateEditorPage() {
   const [documentVisited, setDocumentVisited] = useState(tab === 'document');
   const [dataVisited, setDataVisited] = useState(tab === 'data');
   const [resultVisited, setResultVisited] = useState(tab === 'result');
+  const [settingsVisited, setSettingsVisited] = useState(tab === 'settings');
   if (tab === 'document' && !documentVisited) setDocumentVisited(true);
   if (tab === 'data' && !dataVisited) setDataVisited(true);
   if (tab === 'result' && !resultVisited) setResultVisited(true);
+  if (tab === 'settings' && !settingsVisited) setSettingsVisited(true);
 
   useEffect(() => {
     if (destination.dataView) setDataView(destination.dataView);
@@ -314,13 +316,16 @@ export function TemplateEditorPage() {
             </div>
           </div>
         )}
-        {tab === 'settings' && (
-          <SettingsTab
-            template={tpl}
-            datasources={tabProps.datasources}
-            datasourcesError={datasources.error}
-            holder={documentVisited ? lock.holder : undefined}
-          />
+        {settingsVisited && (
+          <div hidden={tab !== 'settings'}>
+            <SettingsTab
+              template={tpl}
+              datasources={tabProps.datasources}
+              datasourcesError={datasources.error}
+              holder={documentVisited ? lock.holder : undefined}
+              active={tab === 'settings'}
+            />
+          </div>
         )}
       </div>
     </>

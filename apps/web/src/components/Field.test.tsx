@@ -1,4 +1,5 @@
-import { Button, Select, TextArea, TextInput, ThemeProvider } from '@gravity-ui/uikit';
+import { DatePicker } from '@gravity-ui/date-components';
+import { Button, NumberInput, Select, TextArea, TextInput, ThemeProvider } from '@gravity-ui/uikit';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Field } from './Field';
@@ -73,6 +74,32 @@ describe('Field', () => {
       'Необязательное пояснение',
     );
   });
+
+  it.each([
+    { label: 'Количество', role: 'spinbutton', control: <NumberInput /> },
+    { label: 'Дата', role: 'combobox', control: <DatePicker /> },
+  ] as const)(
+    'передаёт hint/error как accessible description: $label',
+    ({ label, role, control }) => {
+      const { rerender } = render(
+        <ThemeProvider theme="light" scoped>
+          <Field label={label} hint="Подсказка поля">
+            {control}
+          </Field>
+        </ThemeProvider>,
+      );
+      expect(screen.getByRole(role, { name: label })).toHaveAccessibleDescription('Подсказка поля');
+
+      rerender(
+        <ThemeProvider theme="light" scoped>
+          <Field label={label} hint="Подсказка поля" error="Ошибка поля">
+            {control}
+          </Field>
+        </ThemeProvider>,
+      );
+      expect(screen.getByRole(role, { name: label })).toHaveAccessibleDescription('Ошибка поля');
+    },
+  );
 
   it('сохраняет пояснение у required, loading и disabled контролов', () => {
     const { rerender } = render(

@@ -142,6 +142,7 @@ body {
   flex-direction: column;
   gap: 4px;
   min-width: min(240px, 100%);
+  overflow-wrap: anywhere;
 }
 
 .cr-catalog-link {

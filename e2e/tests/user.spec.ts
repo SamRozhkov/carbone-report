@@ -75,3 +75,81 @@ test('пользователь: создание админом, просмот�
   await page.getByRole('button', { name: 'Скачать' }).first().click();
   await expect(page.getByRole('menuitem')).toHaveText(['PDF', 'DOCX', 'ODT']);
 });
+
+test('каталог: клавиатура и длинное описание без горизонтального переполнения', async ({
+  page,
+}) => {
+  const api = await adminApi();
+  const templates =
+    await api.get<{ id: string; name: string; description: string }[]>('/api/templates');
+  const description = `Длинное описание ${'без-разрыва-'.repeat(30)}конец`;
+  await page.route('**/api/templates', (route) =>
+    route.fulfill({
+      json: templates.map((template) =>
+        template.name === 'Счёт (демо)' ? { ...template, description } : template,
+      ),
+    }),
+  );
+  await loginAdminUi(page);
+
+  const link = page.getByRole('link', { name: 'Счёт (демо)', exact: true });
+  await expect(link).toBeVisible();
+  const main = page.locator('.cr-catalog-row-main').filter({ has: link });
+  const descriptionNode = main.getByText(description, { exact: true });
+  await expect(descriptionNode).toBeVisible();
+  for (const element of [main, descriptionNode]) {
+    await expect
+      .poll(() => element.evaluate((node) => getComputedStyle(node).overflowWrap))
+      .toBe('anywhere');
+  }
+
+  await page.setViewportSize({ width: 760, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(await descriptionNode.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+  const search = page.getByLabel('Поиск отчётов');
+  await search.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('combobox', { name: 'Категория' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
+});
+
+test('compact: группа, popup и footer имеют реальную видимую геометрию', async ({ page }) => {
+  await loginAdminUi(page);
+  await page.getByTitle('Свернуть').click();
+  await expect(page.getByTitle('Развернуть')).toBeVisible();
+
+  const aside = page.locator('[data-gn-aside-panel]');
+  const asideBox = await aside.boundingBox();
+  expect(asideBox?.width ?? 0).toBeGreaterThan(0);
+  expect(asideBox?.width ?? Infinity).toBeLessThan(120);
+
+  const group = page.getByRole('button', { name: 'Администрирование', exact: true });
+  await group.click();
+  const users = page.getByRole('button', { name: 'Пользователи', exact: true }).last();
+  await expect(users).toBeVisible();
+  const groupBox = await group.boundingBox();
+  const usersBox = await users.boundingBox();
+  expect(usersBox?.width ?? 0).toBeGreaterThan(100);
+  expect(usersBox?.height ?? 0).toBeGreaterThan(20);
+  expect(usersBox?.x ?? 0).toBeGreaterThanOrEqual((groupBox?.x ?? 0) + (groupBox?.width ?? 0) - 8);
+
+  const footer = page.locator('[class*="gn-aside-header__footer"]:not([class*="footer-divider"])');
+  await expect(footer).toBeVisible();
+  await expect(footer.getByRole('button', { name: 'Выйти везде' })).toBeVisible();
+  const footerBox = await footer.boundingBox();
+  expect(footerBox?.width ?? 0).toBeGreaterThan(0);
+  expect(footerBox?.y ?? 0).toBeGreaterThan(0);
+  expect((footerBox?.y ?? 0) + (footerBox?.height ?? 0)).toBeLessThanOrEqual(900);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  await users.click();
+  await expect(page).toHaveURL(/\/admin\/users$/);
+});

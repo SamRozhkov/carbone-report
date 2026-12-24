@@ -42,6 +42,7 @@ test('зависимые SQL-списки: «Компания» → «Счёт»
   expect(text).not.toContain('{d.');
 
   // Обратно на «Ромашку»: СЧ-002 недоступен — сброшен (или заменён на СЧ-001), в списке только СЧ-001.
+  await page.getByRole('button', { name: 'Изменить параметры' }).click();
   await pick(page, 'Компания *', 'ООО «Ромашка»');
   await expect(invoice).not.toContainText('СЧ-002');
   await invoice.click();

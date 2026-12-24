@@ -154,6 +154,23 @@ describe('TemplateEditorPage', () => {
     expect(screen.getByRole('button', { name: 'Отменить' })).toBeVisible();
   });
 
+  it('черновик Settings сохраняется при переключении глобальных разделов', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    renderRoute('/admin/templates/t1?tab=settings');
+
+    const name = await screen.findByLabelText('Название шаблона');
+    await replaceAct(name, 'Черновик настроек');
+    await clickAct(screen.getByRole('tab', { name: 'Данные' }));
+    await clickAct(screen.getByRole('tab', { name: 'Настройки' }));
+
+    expect(await screen.findByLabelText('Название шаблона')).toHaveValue('Черновик настроек');
+    expect(screen.getByText('Есть несохранённые изменения')).toBeVisible();
+  });
+
   it('предпросмотр данных и PDF сохраняется при смене внутреннего и глобального раздела', async () => {
     const template = { ...adminTemplate, params: [] } as unknown as TemplateAdminDetails;
     const { calls } = mockApi([

@@ -203,7 +203,7 @@ describe('Layout: сгруппированная навигация', () => {
     expect(await screen.findByRole('dialog', { name: 'О программе' })).toBeInTheDocument();
   });
 
-  it('compact сохраняет группы и нижние действия', async () => {
+  it('compact в jsdom переключает shell и сохраняет нижние действия', async () => {
     mockApi([meAs('admin'), { path: '/api/templates', body: [] }]);
     renderRoute('/reports');
 

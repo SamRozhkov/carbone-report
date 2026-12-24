@@ -4,6 +4,7 @@ import {
   adminApi,
   demoTemplateId,
   docxText,
+  ensureDocumentEditing,
   expect,
   loginAdminUi,
   test,
@@ -36,6 +37,7 @@ test('OnlyOffice: правка шаблона, сохранение, новые 
   const before = await api.get<{ version: number }>(`/api/templates/${templateId}`);
   await loginAdminUi(page);
   const frame = await openEditor(page);
+  await ensureDocumentEditing(page);
 
   // Поверх холста документа лежит холст-оверлей, клики принимает он.
   await frame.locator('#id_viewer_overlay').click({ position: { x: 300, y: 200 } });

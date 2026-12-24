@@ -117,6 +117,9 @@ describe('образ web: nginx', () => {
     const page = await fetch(url(c, 80, '/'), { redirect: 'manual' });
     expect(page.status).toBe(200);
     expect(page.headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(page.headers.get('content-security-policy')).toContain(
+      "script-src-attr 'unsafe-inline'",
+    );
     expect(page.headers.get('strict-transport-security')).toBe('max-age=31536000');
     expect((await fetch(url(c, 80, '/internal/x'))).status).toBe(404);
     // За Ingress схему клиента отдаёт X-Forwarded-Proto; без заголовка — $scheme.

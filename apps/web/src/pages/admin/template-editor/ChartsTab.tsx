@@ -162,7 +162,8 @@ export function ChartsTab({
   template,
   datasources,
   testParams,
-}: TabProps & { datasources: DatasourceOption[] }) {
+  active = true,
+}: TabProps & { datasources: DatasourceOption[]; active?: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
@@ -191,7 +192,7 @@ export function ChartsTab({
   // Шаблон обновился на сервере: без несохранённых правок подхватываем, иначе сохраняем черновик.
   const stale = template.updatedAt !== baseline.updatedAt;
   if (stale && !dirty) reseed(template);
-  useBridgeDirty(dirty);
+  useBridgeDirty(active && dirty);
 
   // Тот же запуск, что на вкладке «Данные»: SQL сохранённого запроса на тестовых параметрах (§35.5).
   const run = useMutation({
@@ -297,9 +298,7 @@ export function ChartsTab({
   const c = current?.chart;
 
   return (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 24, alignItems: 'start' }}
-    >
+    <div className="cr-editor-split">
       <div className="cr-stack">
         {drafts.map((d, i) => (
           <Button

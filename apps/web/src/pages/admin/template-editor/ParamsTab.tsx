@@ -213,9 +213,11 @@ function toggleMultiple(v: ParamValue, multiple: boolean): ParamValue {
 export function ParamsTab({
   template,
   datasources,
+  active = true,
 }: {
   template: TemplateAdminDetails;
   datasources: DatasourceOption[];
+  active?: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -260,7 +262,7 @@ export function ParamsTab({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   useEffect(() => {
-    if (!registerTab || !takePending) return;
+    if (!active || !registerTab || !takePending) return;
     const off = registerTab({
       kind: 'param',
       draft: () => draftsRef.current.map(toParam),
@@ -269,7 +271,7 @@ export function ParamsTab({
     });
     takePending('param').forEach((c) => applyRef.current(c));
     return off;
-  }, [registerTab, takePending]);
+  }, [active, registerTab, takePending]);
 
   const save = useMutation({
     mutationFn: () => api.templates.saveParams(template.id, drafts.map(toParam)),

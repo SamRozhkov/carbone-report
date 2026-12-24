@@ -16,6 +16,7 @@
     "andMore": "и ещё {{n}}"
   },
   "tab": {
+    "result": "Результат",
     "document": "Документ",
     "data": "Данные",
     "charts": "Графики",
@@ -109,6 +110,7 @@
     "word_no": "нет"
   },
   "data": {
+    "queries": "Запросы",
     "saved": "Запросы сохранены",
     "modeShort_list": "список",
     "modeShort_single": "одна строка",

@@ -61,7 +61,8 @@ export function DataTab({
   datasources,
   testParams,
   onTestParams,
-}: TabProps & { datasources: DatasourceOption[] }) {
+  active = true,
+}: TabProps & { datasources: DatasourceOption[]; active?: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
@@ -130,7 +131,7 @@ export function DataTab({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   useEffect(() => {
-    if (!registerTab || !takePending) return;
+    if (!active || !registerTab || !takePending) return;
     const off = registerTab({
       kind: 'query',
       draft: () =>
@@ -145,7 +146,7 @@ export function DataTab({
     });
     takePending('query').forEach((c) => applyRef.current(c));
     return off;
-  }, [registerTab, takePending]);
+  }, [active, registerTab, takePending]);
 
   const select = (id: number) => {
     if (id === current?.id) return;
@@ -227,9 +228,7 @@ export function DataTab({
   }));
 
   return (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 24, alignItems: 'start' }}
-    >
+    <div className="cr-editor-split">
       <div className="cr-stack">
         {drafts.map((q, i) => (
           <Button

@@ -1,3 +1,4 @@
+import type { TemplateAdminDetails } from '@carbone-reports/shared';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -15,8 +16,39 @@ vi.mock('@onlyoffice/document-editor-react', () => ({
   DocumentEditor: () => <div data-testid="oo" />,
 }));
 
+const workspaceTemplate = {
+  ...adminTemplate,
+  params: [
+    {
+      name: 'customer',
+      label: 'Клиент',
+      type: 'string',
+      required: false,
+      defaultValue: null,
+      options: null,
+    },
+  ],
+  queries: [
+    { key: 'company', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' },
+    { key: 'orders', mode: 'list', sql: 'select id from orders', datasourceId: 'd1' },
+  ],
+} as TemplateAdminDetails;
+
+async function clickAct(element: HTMLElement) {
+  await act(async () => {
+    await userEvent.click(element);
+  });
+}
+
+async function replaceAct(element: HTMLElement, value: string) {
+  await act(async () => {
+    await userEvent.clear(element);
+    await userEvent.type(element, value);
+  });
+}
+
 describe('TemplateEditorPage', () => {
-  it('шапка с версией, ошибка последнего сохранения, вкладки в URL', async () => {
+  it('четыре раздела, действия шапки и локальные представления без смены URL', async () => {
     mockApi([
       adminMe,
       {
@@ -29,14 +61,133 @@ describe('TemplateEditorPage', () => {
     expect(await screen.findByText('Счёт')).toBeInTheDocument();
     expect(screen.getByText('версия 3')).toBeInTheDocument();
     expect(screen.getByText('OnlyOffice не смог сохранить документ')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Параметры' }));
-    await waitFor(() => expect(router.state.location.search).toBe('?tab=params'));
-    await userEvent.click(screen.getByRole('tab', { name: 'Графики' }));
-    await waitFor(() => expect(router.state.location.search).toBe('?tab=charts'));
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Документ',
+      'Данные',
+      'Результат',
+      'Настройки',
+    ]);
+    expect(screen.getByRole('button', { name: 'Выгрузить' })).toBeEnabled();
+    expect(screen.getByRole('link', { name: 'Скачать файл' })).toHaveAttribute(
+      'href',
+      '/api/templates/t1/download',
+    );
+
+    await clickAct(screen.getByRole('tab', { name: 'Данные' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=data'));
+    expect(await screen.findByRole('radio', { name: 'Запросы' })).toBeChecked();
+    expect(await screen.findByRole('button', { name: 'Добавить запрос' })).toBeInTheDocument();
+
+    await clickAct(screen.getByRole('tab', { name: 'Результат' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=result'));
+    expect(await screen.findByRole('radio', { name: 'Графики' })).toBeChecked();
     expect(await screen.findByRole('button', { name: 'Добавить график' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'PDF' }));
-    await waitFor(() => expect(router.state.location.search).toBe('?tab=pdf'));
+    await clickAct(screen.getByRole('radio', { name: 'PDF' }));
+    expect(router.state.location.search).toBe('?tab=result');
     expect(await screen.findByRole('button', { name: 'Загрузить PDF' })).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      legacy: 'params',
+      tab: 'data',
+      local: 'Параметры',
+      role: 'textbox',
+      content: 'Имя параметра 1',
+    },
+    {
+      legacy: 'charts',
+      tab: 'result',
+      local: 'Графики',
+      role: 'button',
+      content: 'Добавить график',
+    },
+    { legacy: 'pdf', tab: 'result', local: 'PDF', role: 'button', content: 'Загрузить PDF' },
+    {
+      legacy: 'preview',
+      tab: 'result',
+      local: 'Предпросмотр',
+      role: 'button',
+      content: 'Сгенерировать PDF',
+    },
+  ])('старый ?tab=$legacy открывает $tab/$local и нормализует URL', async (c) => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    const { router } = renderRoute(`/admin/templates/t1?tab=${c.legacy}`);
+
+    expect(await screen.findByRole(c.role, { name: c.content })).toBeVisible();
+    expect(screen.getByRole('radio', { name: c.local })).toBeChecked();
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
+    await waitFor(() => expect(router.state.location.search).toBe(`?tab=${c.tab}`));
+  });
+
+  it('локальные Queries/Params и глобальные разделы сохраняют выбранный запрос, черновики и тестовые значения', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: workspaceTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    renderRoute('/admin/templates/t1?tab=data');
+
+    await clickAct(await screen.findByRole('button', { name: /orders/ }));
+    const queryKey = screen.getByRole('textbox', { name: 'Ключ запроса' });
+    await replaceAct(queryKey, 'ordersDraft');
+    const testValue = screen.getByRole('textbox', { name: 'Клиент' });
+    await replaceAct(testValue, 'ООО Ромашка');
+
+    await clickAct(screen.getByRole('radio', { name: 'Параметры' }));
+    const paramLabel = await screen.findByRole('textbox', { name: 'Подпись параметра 1' });
+    await replaceAct(paramLabel, 'Заказчик');
+    await clickAct(screen.getByRole('radio', { name: 'Запросы' }));
+    expect(screen.getByRole('textbox', { name: 'Ключ запроса' })).toHaveValue('ordersDraft');
+    expect(screen.getByRole('textbox', { name: 'Клиент' })).toHaveValue('ООО Ромашка');
+
+    await clickAct(screen.getByRole('tab', { name: 'Результат' }));
+    await clickAct(screen.getByRole('tab', { name: 'Данные' }));
+    expect(await screen.findByRole('radio', { name: 'Запросы' })).toBeChecked();
+    expect(await screen.findByRole('textbox', { name: 'Ключ запроса' })).toHaveValue('ordersDraft');
+    await clickAct(screen.getByRole('radio', { name: 'Параметры' }));
+    expect(screen.getByRole('textbox', { name: 'Подпись параметра 1' })).toHaveValue('Заказчик');
+    expect(screen.getByRole('button', { name: 'Отменить' })).toBeVisible();
+  });
+
+  it('предпросмотр данных и PDF сохраняется при смене внутреннего и глобального раздела', async () => {
+    const template = { ...adminTemplate, params: [] } as unknown as TemplateAdminDetails;
+    const { calls } = mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: template },
+      { path: '/api/datasources/options', body: [] },
+      {
+        method: 'POST',
+        path: '/api/templates/t1/preview',
+        handler: ({ body }) =>
+          (body as { mode: string }).mode === 'data'
+            ? { body: { company: { name: 'ООО' }, params: {} } }
+            : { raw: '%PDF-1.7', headers: { 'content-type': 'application/pdf' } },
+      },
+    ]);
+    const { router } = renderRoute('/admin/templates/t1?tab=preview');
+
+    await clickAct(await screen.findByRole('button', { name: 'Получить данные' }));
+    expect(await screen.findByLabelText('Данные отчёта')).toHaveValue(
+      JSON.stringify({ company: { name: 'ООО' }, params: {} }, null, 2),
+    );
+    await clickAct(screen.getByRole('button', { name: 'Сгенерировать PDF' }));
+    const frame = await screen.findByTitle('PDF-предпросмотр');
+
+    await clickAct(screen.getByRole('radio', { name: 'Графики' }));
+    await clickAct(screen.getByRole('radio', { name: 'Предпросмотр' }));
+    expect(screen.getByTitle('PDF-предпросмотр')).toBe(frame);
+    expect(screen.getByTitle('PDF-предпросмотр')).toBeVisible();
+    await clickAct(screen.getByRole('tab', { name: 'Данные' }));
+    await clickAct(screen.getByRole('tab', { name: 'Результат' }));
+    expect(await screen.findByRole('radio', { name: 'Предпросмотр' })).toBeChecked();
+    expect(screen.getByTitle('PDF-предпросмотр')).toBe(frame);
+    expect(router.state.location.search).toBe('?tab=result');
+    expect(calls.filter((c) => c.path === '/api/templates/t1/preview')).toHaveLength(2);
   });
 
   it('показывает ошибку загрузки подключений на вкладках «Данные» и «Параметры»', async () => {
@@ -52,7 +203,7 @@ describe('TemplateEditorPage', () => {
     renderRoute('/admin/templates/t1?tab=data');
 
     expect(await screen.findByText('Список подключений недоступен')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Параметры' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Параметры' }));
     expect(screen.getByText('Список подключений недоступен')).toBeInTheDocument();
   });
 
@@ -74,7 +225,8 @@ describe('TemplateEditorPage', () => {
     ]);
     renderRoute('/admin/templates/t1?tab=document');
     const editor = await screen.findByTestId('oo');
-    await userEvent.click(screen.getByRole('tab', { name: 'Параметры' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Данные' }));
+    await userEvent.click(await screen.findByRole('radio', { name: 'Параметры' }));
     expect(editor).toBeInTheDocument();
     const onResize = vi.fn();
     window.addEventListener('resize', onResize);
@@ -260,6 +412,61 @@ describe('TemplateEditorPage', () => {
     renderRoute('/admin/templates/t1');
     expect(await screen.findByText('нет права на правку шаблона')).toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  });
+
+  it('AI открывает data с локальными params, а data сохраняет текущий локальный выбор', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    let bridge: AssistantBridge | null = null;
+    function Probe() {
+      bridge = useAssistantBridge();
+      return null;
+    }
+    const { router } = renderWithProviders(
+      <AssistantBridgeProvider>
+        <TemplateEditorPage />
+        <Probe />
+      </AssistantBridgeProvider>,
+      { route: '/admin/templates/t1?tab=settings', path: '/admin/templates/:id' },
+    );
+    await waitFor(() => expect(bridge!.editor?.templateId).toBe('t1'));
+    const card = (label: string) => ({
+      type: 'param' as const,
+      templateId: 't1',
+      templateName: 'Счёт',
+      param: {
+        name: 'from',
+        label,
+        type: 'string' as const,
+        required: true,
+        defaultValue: null,
+        options: null,
+        sql: null,
+        multiple: false,
+      },
+    });
+
+    await act(async () => {
+      expect(bridge!.apply(card('Начало'))).toBe('opened');
+    });
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=data'));
+    expect(screen.getByRole('radio', { name: 'Параметры' })).toBeChecked();
+    expect(await screen.findByLabelText('Подпись параметра 1')).toHaveValue('Начало');
+
+    await clickAct(screen.getByRole('radio', { name: 'Запросы' }));
+    await act(async () => {
+      expect(bridge!.apply(card('Период с'))).toBe('opened');
+    });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Параметры' })).toBeChecked());
+    expect(screen.getByLabelText('Подпись параметра 1')).toHaveValue('Период с');
+    await act(async () => {
+      bridge!.editor!.openTab('data');
+    });
+    expect(router.state.location.search).toBe('?tab=data');
+    expect(screen.getByRole('radio', { name: 'Параметры' })).toBeChecked();
   });
 
   it('уход из редактора сбрасывает очередь карточек ассистента', async () => {

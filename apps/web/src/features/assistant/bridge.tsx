@@ -68,7 +68,7 @@ export interface TabRegistration {
   kind: 'query' | 'param';
   draft: () => EditorDraft['queries'] | EditorDraft['params'];
   apply: (card: ApplyCard) => void;
-  /** Есть несохранённые правки: тогда мост не переключает вкладку (переключение их потеряет). */
+  /** Есть несохранённые правки: мост оставляет карточку в очереди и не переключает вкладку. */
   dirty: () => boolean;
 }
 
@@ -90,10 +90,10 @@ export interface AssistantBridge {
   registerTab(r: TabRegistration): () => void;
   /** Прочие вкладки с черновиком (диаграммы, PDF, настройки): только признак несохранённых правок. */
   registerDirty(probe: () => boolean): () => void;
-  /** Черновики смонтированных вкладок, иначе сохранённое; null — редактор не открыт. */
+  /** Черновики зарегистрированных вкладок, иначе сохранённое; null — редактор не открыт. */
   draft(): EditorDraft | null;
-  /** Вкладка смонтирована — сразу в её черновик; иначе в очередь и открыть вкладку,
-   *  если другая открытая вкладка не держит несохранённых правок. */
+  /** Вкладка зарегистрирована — сразу в её черновик; иначе в очередь и открыть вкладку,
+   *  если другая активная вкладка не держит несохранённых правок. */
   apply(card: ApplyCard): ApplyResult | null;
   takePending(kind: 'query' | 'param'): ApplyCard[];
   /** Редактор закрыт: очередь сбрасывается, чтобы карточка не применилась при следующем заходе. */
@@ -212,7 +212,7 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
     /** Отложить run до регистрации и открыть вкладку «Документ», если это не потеряет правок. */
     const defer = (p: PendingDocument, ed: EditorRegistration): 'opened' | 'queued' => {
       pendingDocument.current.push(p);
-      // Как apply(): переключение потеряло бы несохранённые правки открытой вкладки.
+      // Как apply(): при несохранённых правках активной вкладки запрос остаётся в очереди.
       if (othersDirty()) return 'queued';
       ed.openTab('document');
       return 'opened';
@@ -270,7 +270,7 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
           return 'applied';
         }
         pending.current.push(card);
-        // Вкладки монтируются по одной: переключение потеряло бы несохранённые правки открытой.
+        // Регистрируется только активная вкладка; скрытые keep-alive черновики здесь не участвуют.
         if (othersDirty()) return 'queued';
         ed.openTab(card.type === 'query' ? 'data' : 'params');
         return 'opened';

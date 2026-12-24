@@ -110,7 +110,10 @@ function fromDraft(d: Draft): PdfOptions {
 
 const canon = (o: PdfOptions) => JSON.stringify(fromDraft(toDraft(o)));
 
-export function PdfTab({ template }: Pick<TabProps, 'template'>) {
+export function PdfTab({
+  template,
+  active = true,
+}: Pick<TabProps, 'template'> & { active?: boolean }) {
   const { t } = useTranslation();
   const uiLocale = useLocale();
   // Единые скобки {page}/{pages} подставляет рендер PDF, не i18next; язык — сохранённый в шаблоне.
@@ -154,7 +157,7 @@ export function PdfTab({ template }: Pick<TabProps, 'template'>) {
     setDraft(toDraft(tpl.pdfOptions));
   };
   if (stale && !dirty) reseed(template);
-  useBridgeDirty(dirty);
+  useBridgeDirty(active && dirty);
 
   const setPwState = (next: PwState) => {
     save.reset();

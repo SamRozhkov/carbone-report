@@ -216,10 +216,12 @@ function QHarness({
   params: ps,
   initial,
   onChange,
+  collapseOptional = false,
 }: {
   params: TemplateParamDto[];
   initial: ParamsInput;
   onChange: (v: ParamsInput) => void;
+  collapseOptional?: boolean;
 }) {
   const [values, setValues] = useState<ParamsInput>(initial);
   return (
@@ -227,6 +229,7 @@ function QHarness({
       templateId="t1"
       params={ps}
       values={values}
+      collapseOptional={collapseOptional}
       onChange={(v) => {
         setValues(v);
         onChange(v);
@@ -417,6 +420,33 @@ describe('ParamForm: SQL-список', () => {
     );
     const msg = await screen.findByText('ошибка SQL: relation "x" does not exist');
     expect(msg).toHaveAttribute('data-testid', 'field-error');
+  });
+
+  it('ошибка вариантов optional query раскрывает секцию и связана с контролом', async () => {
+    mockApi([
+      optionsRoute({
+        city: () => ({
+          status: 400,
+          body: { error: { code: 'SQL_ERROR', message: 'не удалось загрузить города' } },
+        }),
+      }),
+    ]);
+    renderWithProviders(
+      <QHarness
+        params={[params[0]!, q('city', 'Город', [])]}
+        initial={{ company: null, city: null }}
+        onChange={() => {}}
+        collapseOptional
+      />,
+    );
+    const advanced = screen.getByText('Дополнительные параметры (0)').closest('details');
+    expect(advanced).not.toHaveAttribute('open');
+    const msg = await screen.findByText('не удалось загрузить города');
+    await waitFor(() => expect(advanced).toHaveAttribute('open'));
+    expect(msg).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Город' })).toHaveAccessibleDescription(
+      'не удалось загрузить города',
+    );
   });
 });
 

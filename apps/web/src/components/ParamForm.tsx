@@ -182,6 +182,7 @@ interface QueryParamFieldProps {
   onChange: (v: ParamValue) => void;
   /** Грузятся ли варианты (включая ожидание debounce). Вызывается при изменении. */
   onLoadingChange: (loading: boolean) => void;
+  onErrorChange: (error: string | undefined) => void;
   error?: string;
   disabled?: boolean;
 }
@@ -194,6 +195,7 @@ function QueryParamField({
   values,
   onChange,
   onLoadingChange,
+  onErrorChange,
   error,
   disabled,
 }: QueryParamFieldProps) {
@@ -233,6 +235,14 @@ function QueryParamField({
   }, [loading]);
   useEffect(() => () => onLoadingRef.current(false), []);
 
+  const optionsError = options.error ? errorMessage(options.error) : undefined;
+  const onErrorRef = useRef(onErrorChange);
+  onErrorRef.current = onErrorChange;
+  useEffect(() => {
+    onErrorRef.current(optionsError);
+  }, [optionsError]);
+  useEffect(() => () => onErrorRef.current(undefined), []);
+
   // Варианты сменились — убираем значения, которых в них больше нет. onChange только при изменении.
   // Пока ждём debounce, варианты относятся к прежним родителям — ничего не сбрасываем.
   const allowedKey = !parentsReady
@@ -266,7 +276,7 @@ function QueryParamField({
         : data?.options.length === 0
           ? t('common:param.optionsEmpty')
           : undefined;
-  const shownError = error ?? (options.error ? errorMessage(options.error) : undefined);
+  const shownError = error ?? optionsError;
   const allValues = (data?.options ?? []).map((o) => String(o.value));
   const allSelected = allValues.length > 0 && allValues.every((v) => selected.includes(v));
   // «Выбрать все» — весь список вариантов (без учёта строки поиска), повторно — снять выбор.
@@ -335,6 +345,7 @@ export function ParamForm({
   onOptionsLoadingChange,
 }: ParamFormProps) {
   const { t } = useTranslation();
+  const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
   // Несколько полей могут сбросить значения в одном коммите: копим изменения поверх последних.
   const latest = useRef(values);
   latest.current = values;
@@ -355,6 +366,15 @@ export function ParamForm({
     anyLoading.current = next;
     onLoadingRef.current?.(next);
   };
+  const setFieldError = (name: string, error: string | undefined) => {
+    setOptionErrors((current) => {
+      if (current[name] === error || (!error && !Object.hasOwn(current, name))) return current;
+      const next = { ...current };
+      if (error) next[name] = error;
+      else delete next[name];
+      return next;
+    });
+  };
   const renderParam = (p: TemplateParamDto) =>
     p.type === 'query' ? (
       <QueryParamField
@@ -367,6 +387,7 @@ export function ParamForm({
         disabled={disabled}
         onChange={(v) => set(p.name, v)}
         onLoadingChange={(l) => setFieldLoading(p.name, l)}
+        onErrorChange={(error) => setFieldError(p.name, error)}
       />
     ) : (
       <ParamField
@@ -385,7 +406,7 @@ export function ParamForm({
   const required = params.filter((p) => p.required);
   const optional = params.filter((p) => !p.required);
   const filledOptional = optional.filter((p) => !isEmptyParam(values[p.name])).length;
-  const hasOptionalErrors = optional.some((p) => errors?.[p.name]);
+  const hasOptionalErrors = optional.some((p) => errors?.[p.name] || optionErrors[p.name]);
   return (
     <div className="cr-form cr-form-layout">
       {required.map(renderParam)}

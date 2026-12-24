@@ -1,4 +1,4 @@
-import type { ParamsInput, RunSignature } from '@carbone-reports/shared';
+import type { ParamOptionsResult, ParamsInput, RunSignature } from '@carbone-reports/shared';
 import { Alert, Button, Link, Loader, Text } from '@gravity-ui/uikit';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
@@ -309,11 +309,33 @@ export function ReportRunPage() {
             <dl className="cr-run-params-list">
               {t.params.map((p) => {
                 const value = values[p.name];
-                const formatted = isEmptyParam(value)
-                  ? tr('reports:run.emptyValue')
-                  : typeof value === 'boolean'
-                    ? tr(value ? 'reports:run.yes' : 'reports:run.no')
-                    : (Array.isArray(value) ? value : [value]).join(', ');
+                let formatted: string;
+                if (isEmptyParam(value)) {
+                  formatted = tr('reports:run.emptyValue');
+                } else if (typeof value === 'boolean') {
+                  formatted = tr(value ? 'reports:run.yes' : 'reports:run.no');
+                } else {
+                  const options =
+                    p.type === 'select'
+                      ? p.options
+                      : p.type === 'query'
+                        ? queryClient.getQueryData<ParamOptionsResult>([
+                            'param-options',
+                            t.id,
+                            p.name,
+                            Object.fromEntries(
+                              p.dependsOn.map((name) => [name, values[name] ?? null]),
+                            ),
+                          ])?.options
+                        : undefined;
+                  formatted = (Array.isArray(value) ? value : [value])
+                    .map(
+                      (item) =>
+                        options?.find((option) => String(option.value) === String(item))?.label ??
+                        String(item),
+                    )
+                    .join(', ');
+                }
                 return (
                   <div key={p.name}>
                     <dt>{p.label}</dt>

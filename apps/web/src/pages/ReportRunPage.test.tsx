@@ -135,6 +135,77 @@ describe('ReportRunPage', () => {
     expect(screen.getByTitle('Предпросмотр отчёта')).toBeInTheDocument();
   });
 
+  it('сводка показывает labels select/query, включая массив, а render сохраняет raw values', async () => {
+    const withOptions = {
+      ...template,
+      params: [
+        {
+          name: 'status',
+          label: 'Статус',
+          type: 'select',
+          required: true,
+          defaultValue: null,
+          options: [
+            { value: 'new', label: 'Новый' },
+            { value: 'done', label: 'Готов' },
+          ],
+        },
+        {
+          name: 'cities',
+          label: 'Города',
+          type: 'query',
+          required: true,
+          defaultValue: null,
+          options: null,
+          sql: null,
+          multiple: true,
+          dependsOn: [],
+        },
+      ],
+    };
+    const { calls } = mockApi([
+      userMe,
+      { path: '/api/templates/t1', body: withOptions },
+      {
+        method: 'POST',
+        path: '/api/templates/t1/params/cities/options',
+        body: {
+          options: [
+            { value: 10, label: 'Мурманск' },
+            { value: 11, label: 'Архангельск' },
+          ],
+        },
+      },
+      { method: 'POST', path: '/api/reports/t1/render', status: 201, body: { runId: 'r1' } },
+    ]);
+    renderRoute('/reports/t1');
+    const status = await screen.findByRole('combobox', { name: 'Статус *' });
+    await pickOption(status, 'Новый');
+    const cities = await screen.findByRole('combobox', { name: 'Города *' });
+    await pickOption(cities, 'Мурманск');
+    await pickOption(cities, 'Архангельск');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сформировать' })).toBeEnabled());
+    await act(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    });
+
+    const summary = await screen.findByRole('region', { name: 'Параметры отчёта' });
+    expect(within(summary).getByText('Новый')).toBeInTheDocument();
+    expect(within(summary).getByText('Мурманск, Архангельск')).toBeInTheDocument();
+    expect(within(summary).queryByText('new')).not.toBeInTheDocument();
+    expect(within(summary).queryByText('10, 11')).not.toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/api/reports/t1/render')?.body).toEqual({
+      params: { status: 'new', cities: [10, 11] },
+    });
+
+    await act(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    });
+    expect(screen.getByRole('combobox', { name: 'Статус *' })).toHaveTextContent('Новый');
+    expect(screen.getByRole('combobox', { name: 'Города *' })).toHaveTextContent('Мурманск');
+    expect(screen.getByRole('combobox', { name: 'Города *' })).toHaveTextContent('Архангельск');
+  });
+
   it('Excel-шаблон: PDF, XLSX, ODS; основная — XLSX (defaultOutput); просмотр всё равно PDF', async () => {
     mockApi([
       userMe,

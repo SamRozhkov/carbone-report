@@ -190,7 +190,12 @@ function LayoutShell() {
             )}
             {isAdmin && (
               <FooterItem
-                {...item('assistant', t('common:nav.assistant'), Sparkles, '/admin/assistant')}
+                {...item(
+                  'assistant',
+                  t('common:nav.assistantSettings'),
+                  Sparkles,
+                  '/admin/assistant',
+                )}
                 compact={isCompact}
               />
             )}

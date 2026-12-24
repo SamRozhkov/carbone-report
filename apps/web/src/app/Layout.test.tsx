@@ -1,7 +1,8 @@
 import type { Role } from '@carbone-reports/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearAssistant } from '../features/assistant/storage';
 import { changeLocale } from '../i18n';
 import { mockApi, pickOption, renderRoute } from '../test/utils';
 import { permissionsOf } from './permissions';
@@ -72,6 +73,8 @@ describe('Layout: меню по ролям (§43.5)', () => {
 });
 
 describe('Layout: сгруппированная навигация', () => {
+  afterEach(clearAssistant);
+
   it('admin видит три группы и все пункты в рабочем порядке', async () => {
     mockApi([
       { path: '/api/auth/me', body: { ...meAs('admin').body, features: { backups: true } } },
@@ -165,7 +168,7 @@ describe('Layout: сгруппированная навигация', () => {
     expect(footer).not.toBeNull();
     const footerScope = within(footer as HTMLElement);
     for (const name of [
-      'Ассистент',
+      'Настройки ассистента',
       'Справка по шаблонам',
       'Тёмная тема',
       'Язык',
@@ -179,7 +182,7 @@ describe('Layout: сгруппированная навигация', () => {
 
     await userEvent.click(footerScope.getByRole('button', { name: 'Справка по шаблонам' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/help'));
-    await userEvent.click(footerScope.getByRole('button', { name: 'Ассистент' }));
+    await userEvent.click(footerScope.getByRole('button', { name: 'Настройки ассистента' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/assistant'));
   });
 
@@ -209,6 +212,35 @@ describe('Layout: сгруппированная навигация', () => {
     fireEvent.click(collapse);
     expect(await screen.findByTitle('Развернуть')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Выйти везде' })).toBeInTheDocument();
+  });
+
+  it('admin с feature Assistant различает открытие панели и настройки', async () => {
+    mockApi([
+      {
+        path: '/api/auth/me',
+        body: { ...meAs('admin').body, features: { assistant: true } },
+      },
+      { path: '/api/templates', body: [] },
+      {
+        path: '/api/admin/assistant',
+        body: { enabled: false, baseUrl: '', model: '', hasApiKey: false, extraInstructions: '' },
+      },
+    ]);
+    const { router } = renderRoute('/reports');
+
+    expect(await screen.findByRole('button', { name: 'Работа' })).toBeInTheDocument();
+    const footer = document.querySelector('[class*="gn-aside-header__footer"]');
+    const footerScope = within(footer as HTMLElement);
+    const settings = footerScope.getByRole('button', { name: 'Настройки ассистента' });
+    const panel = footerScope.getByRole('button', { name: 'Ассистент' });
+    expect(settings).toHaveAttribute('data-gn-composite-bar-item-id', 'assistant');
+
+    await userEvent.click(panel);
+    expect(await screen.findByRole('complementary', { name: 'Ассистент' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/reports');
+
+    await userEvent.click(settings);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/assistant'));
   });
 
   it('feature Assistant остаётся в нижней области и открывает панель', async () => {

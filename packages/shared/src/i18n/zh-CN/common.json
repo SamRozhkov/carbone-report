@@ -16,6 +16,7 @@
     "datasources": "数据源",
     "users": "用户",
     "assistant": "助手",
+    "assistantSettings": "助手设置",
     "groups": "用户组",
     "categories": "类别",
     "access": "报表访问权限",

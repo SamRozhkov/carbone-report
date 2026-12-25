@@ -61,7 +61,8 @@ export function DataTab({
   datasources,
   testParams,
   onTestParams,
-}: TabProps & { datasources: DatasourceOption[] }) {
+  active = true,
+}: TabProps & { datasources: DatasourceOption[]; active?: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { add } = useToaster();
@@ -111,6 +112,7 @@ export function DataTab({
 
   // Мост ассистента (§51.5): черновик уходит в запрос чата, карточки запросов применяются в черновик.
   const bridge = useOptionalAssistantBridge();
+  const registerDraft = bridge?.registerDraft;
   const registerTab = bridge?.registerTab;
   const takePending = bridge?.takePending;
   const draftsRef = useRef(drafts);
@@ -130,8 +132,8 @@ export function DataTab({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   useEffect(() => {
-    if (!registerTab || !takePending) return;
-    const off = registerTab({
+    if (!registerDraft) return;
+    return registerDraft({
       kind: 'query',
       draft: () =>
         draftsRef.current.map(({ key, mode, sql, datasourceId }) => ({
@@ -140,12 +142,18 @@ export function DataTab({
           sql,
           datasourceId,
         })),
+    });
+  }, [registerDraft]);
+  useEffect(() => {
+    if (!active || !registerTab || !takePending) return;
+    const off = registerTab({
+      kind: 'query',
       apply: (c) => applyRef.current(c),
       dirty: () => dirtyRef.current,
     });
     takePending('query').forEach((c) => applyRef.current(c));
     return off;
-  }, [registerTab, takePending]);
+  }, [active, registerTab, takePending]);
 
   const select = (id: number) => {
     if (id === current?.id) return;
@@ -227,9 +235,7 @@ export function DataTab({
   }));
 
   return (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 24, alignItems: 'start' }}
-    >
+    <div className="cr-editor-split">
       <div className="cr-stack">
         {drafts.map((q, i) => (
           <Button

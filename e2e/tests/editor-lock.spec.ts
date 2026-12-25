@@ -4,6 +4,7 @@ import {
   adminApi,
   demoTemplateId,
   docxText,
+  ensureDocumentEditing,
   expect,
   loginAdminUi,
   loginUi,
@@ -50,7 +51,7 @@ async function openDocument(page: Page) {
 test('два администратора: просмотр, перехват, правка переходит', async ({ page, browser }) => {
   await loginAdminUi(page);
   await openDocument(page);
-  await expect(page.getByText('Вы редактируете')).toBeVisible();
+  await ensureDocumentEditing(page);
 
   const ctx2 = await browser.newContext({
     ignoreHTTPSErrors: true,

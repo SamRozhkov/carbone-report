@@ -16,6 +16,7 @@
     "andMore": "另有 {{n}} 个"
   },
   "tab": {
+    "result": "结果",
     "document": "文档",
     "data": "数据",
     "charts": "图表",
@@ -109,6 +110,7 @@
     "word_no": "否"
   },
   "data": {
+    "queries": "查询",
     "saved": "查询已保存",
     "modeShort_list": "列表",
     "modeShort_single": "单行",

@@ -30,7 +30,7 @@ export interface EditorRegistration {
   fileExt?: string;
   /** Default подключения, сохранённые запросы и параметры — для вкладок, которые сейчас не открыты. */
   saved: () => EditorDraft;
-  openTab: (tab: 'data' | 'params' | 'document') => void;
+  openTab: (tab: 'data' | 'params' | 'document', view?: 'queries') => void;
 }
 
 /** Открытый во вкладке «Документ» документ шаблона с connector OnlyOffice (§52.5). */
@@ -64,11 +64,15 @@ export function formingKind(fileExt: string | undefined): 'document' | 'sheet' |
   }
 }
 
-export interface TabRegistration {
+export interface DraftRegistration {
   kind: 'query' | 'param';
   draft: () => EditorDraft['queries'] | EditorDraft['params'];
+}
+
+export interface TabRegistration {
+  kind: 'query' | 'param';
   apply: (card: ApplyCard) => void;
-  /** Есть несохранённые правки: тогда мост не переключает вкладку (переключение их потеряет). */
+  /** Есть несохранённые правки: мост оставляет карточку в очереди и не переключает вкладку. */
   dirty: () => boolean;
 }
 
@@ -87,13 +91,15 @@ export interface AssistantBridge {
    *  или connector недоступен. */
   sheet: SheetRegistration | null;
   registerEditor(r: EditorRegistration): () => void;
+  /** Keep-alive черновик читается и когда вкладка скрыта; apply/dirty регистрируются отдельно. */
+  registerDraft(r: DraftRegistration): () => void;
   registerTab(r: TabRegistration): () => void;
   /** Прочие вкладки с черновиком (диаграммы, PDF, настройки): только признак несохранённых правок. */
   registerDirty(probe: () => boolean): () => void;
-  /** Черновики смонтированных вкладок, иначе сохранённое; null — редактор не открыт. */
+  /** Черновики зарегистрированных вкладок, иначе сохранённое; null — редактор не открыт. */
   draft(): EditorDraft | null;
-  /** Вкладка смонтирована — сразу в её черновик; иначе в очередь и открыть вкладку,
-   *  если другая открытая вкладка не держит несохранённых правок. */
+  /** Вкладка зарегистрирована — сразу в её черновик; иначе в очередь и открыть вкладку,
+   *  если другая активная вкладка не держит несохранённых правок. */
   apply(card: ApplyCard): ApplyResult | null;
   takePending(kind: 'query' | 'param'): ApplyCard[];
   /** Редактор закрыт: очередь сбрасывается, чтобы карточка не применилась при следующем заходе. */
@@ -182,6 +188,7 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
   // в эффектах редактора и вкладок не зацикливается на перерисовке моста.
   const [editor, setEditor] = useState<EditorRegistration | null>(null);
   const editorRef = useRef<EditorRegistration | null>(null);
+  const draftReaders = useRef(new Map<'query' | 'param', DraftRegistration>());
   const tabs = useRef(new Map<'query' | 'param', TabRegistration>());
   const pending = useRef<ApplyCard[]>([]);
   const probes = useRef(new Set<() => boolean>());
@@ -212,7 +219,7 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
     /** Отложить run до регистрации и открыть вкладку «Документ», если это не потеряет правок. */
     const defer = (p: PendingDocument, ed: EditorRegistration): 'opened' | 'queued' => {
       pendingDocument.current.push(p);
-      // Как apply(): переключение потеряло бы несохранённые правки открытой вкладки.
+      // Как apply(): при несохранённых правках активной вкладки запрос остаётся в очереди.
       if (othersDirty()) return 'queued';
       ed.openTab('document');
       return 'opened';
@@ -234,6 +241,12 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
           setEditor(null);
         };
       },
+      registerDraft: (r) => {
+        draftReaders.current.set(r.kind, r);
+        return () => {
+          if (draftReaders.current.get(r.kind) === r) draftReaders.current.delete(r.kind);
+        };
+      },
       registerTab: (r) => {
         tabs.current.set(r.kind, r);
         return () => {
@@ -253,10 +266,10 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
         return limitDraft({
           datasourceId: saved.datasourceId,
           queries:
-            (tabs.current.get('query')?.draft() as EditorDraft['queries'] | undefined) ??
+            (draftReaders.current.get('query')?.draft() as EditorDraft['queries'] | undefined) ??
             saved.queries,
           params:
-            (tabs.current.get('param')?.draft() as EditorDraft['params'] | undefined) ??
+            (draftReaders.current.get('param')?.draft() as EditorDraft['params'] | undefined) ??
             saved.params,
         });
       },
@@ -270,9 +283,10 @@ export function AssistantBridgeProvider({ children }: { children: ReactNode }) {
           return 'applied';
         }
         pending.current.push(card);
-        // Вкладки монтируются по одной: переключение потеряло бы несохранённые правки открытой.
+        // Регистрируется только активная вкладка; скрытые keep-alive черновики здесь не участвуют.
         if (othersDirty()) return 'queued';
-        ed.openTab(card.type === 'query' ? 'data' : 'params');
+        if (card.type === 'query') ed.openTab('data', 'queries');
+        else ed.openTab('params');
         return 'opened';
       },
       takePending: (kind) => {

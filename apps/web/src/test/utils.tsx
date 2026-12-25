@@ -9,6 +9,7 @@ import { RouterProvider } from 'react-router/dom';
 import { vi } from 'vitest';
 import { createQueryClient } from '../app/queryClient';
 import { routes } from '../app/routes';
+import { ThemeContext, useThemePreference } from '../app/theme';
 
 export interface MockRequest {
   url: URL;
@@ -76,12 +77,15 @@ export function mockApi(routes: MockRoute[]): { calls: ApiCall[] } {
 }
 
 function Providers({ client, children }: { client: QueryClient; children: ReactNode }) {
+  const [theme, setTheme] = useThemePreference();
   return (
-    <ThemeProvider theme="light">
-      <ToasterProvider toaster={new Toaster()}>
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        <ToasterComponent />
-      </ToasterProvider>
+    <ThemeProvider theme={theme}>
+      <ThemeContext.Provider value={{ theme, setTheme }}>
+        <ToasterProvider toaster={new Toaster()}>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+          <ToasterComponent />
+        </ToasterProvider>
+      </ThemeContext.Provider>
     </ThemeProvider>
   );
 }

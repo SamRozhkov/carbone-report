@@ -5,6 +5,7 @@ import {
   Icon,
   Label,
   Loader,
+  SegmentedRadioGroup,
   Tab,
   TabList,
   TabProvider,
@@ -20,17 +21,39 @@ import { ErrorAlert } from '../../../components/ErrorAlert';
 import { useOptionalAssistantBridge } from '../../../features/assistant/bridge';
 import { ExportTemplatesButton } from '../ExportTemplatesButton';
 import { ChartsTab } from './ChartsTab';
+import { DataWorkspace, type DataView } from './DataWorkspace';
 import { PdfTab } from './PdfTab';
-import { DataTab } from './DataTab';
 import { DocumentTab } from './DocumentTab';
 import { templateKey, usePreviewData, useTestParams } from './editorState';
-import { ParamsTab } from './ParamsTab';
 import { PreviewTab } from './PreviewTab';
 import { useEditLock } from './useEditLock';
 import { SettingsTab } from './SettingsTab';
 
-const TABS = ['document', 'data', 'charts', 'pdf', 'params', 'preview', 'settings'] as const;
+const TABS = ['document', 'data', 'result', 'settings'] as const;
 type TabId = (typeof TABS)[number];
+type ResultView = 'charts' | 'pdf' | 'preview';
+
+function editorDestination(raw: string | null): {
+  tab: TabId;
+  dataView?: DataView;
+  resultView?: ResultView;
+} {
+  switch (raw) {
+    case 'data':
+    case 'document':
+    case 'result':
+    case 'settings':
+      return { tab: raw as TabId };
+    case 'params':
+      return { tab: 'data', dataView: 'params' };
+    case 'charts':
+    case 'pdf':
+    case 'preview':
+      return { tab: 'result', resultView: raw };
+    default:
+      return { tab: 'document' };
+  }
+}
 
 export function TemplateEditorPage() {
   const { t } = useTranslation();
@@ -38,10 +61,32 @@ export function TemplateEditorPage() {
   const navigate = useNavigate();
   const [sp, setSp] = useSearchParams();
   const raw = sp.get('tab');
-  const tab: TabId = (TABS as readonly string[]).includes(raw ?? '') ? (raw as TabId) : 'document';
+  const destination = editorDestination(raw);
+  const tab = destination.tab;
   const full = tab === 'document' && sp.get('full') === '1';
+  const [dataView, setDataView] = useState<DataView>(destination.dataView ?? 'queries');
+  const [resultView, setResultView] = useState<ResultView>(destination.resultView ?? 'charts');
   const [documentVisited, setDocumentVisited] = useState(tab === 'document');
+  const [dataVisited, setDataVisited] = useState(tab === 'data');
+  const [resultVisited, setResultVisited] = useState(tab === 'result');
+  const [settingsVisited, setSettingsVisited] = useState(tab === 'settings');
   if (tab === 'document' && !documentVisited) setDocumentVisited(true);
+  if (tab === 'data' && !dataVisited) setDataVisited(true);
+  if (tab === 'result' && !resultVisited) setResultVisited(true);
+  if (tab === 'settings' && !settingsVisited) setSettingsVisited(true);
+
+  useEffect(() => {
+    if (destination.dataView) setDataView(destination.dataView);
+    if (destination.resultView) setResultView(destination.resultView);
+  }, [destination.dataView, destination.resultView]);
+
+  useEffect(() => {
+    if (raw === null || raw === tab) return;
+    const next = new URLSearchParams(sp);
+    next.set('tab', tab);
+    next.delete('full');
+    setSp(next, { replace: true });
+  }, [raw, sp, setSp, tab]);
 
   // После display:none iframe OnlyOffice не знает свой размер: просим пересчитать раскладку, когда вкладка снова видна.
   useEffect(() => {
@@ -86,7 +131,9 @@ export function TemplateEditorPage() {
   // Уход из редактора сбрасывает очередь карточек: иначе она применится при следующем заходе.
   const clearPending = bridge?.clearPending;
   useEffect(() => () => clearPending?.(), [clearPending]);
-  const openTabRef = useRef<(tab: 'data' | 'params' | 'document') => void>(() => {});
+  const openTabRef = useRef<(tab: 'data' | 'params' | 'document', view?: 'queries') => void>(
+    () => {},
+  );
   useEffect(() => {
     if (!registerEditor || !tpl) return;
     return registerEditor({
@@ -103,7 +150,7 @@ export function TemplateEditorPage() {
         })),
         params: tpl.params.map((p) => ({ ...p, datasourceId: p.datasourceId ?? undefined })),
       }),
-      openTab: (t) => openTabRef.current(t),
+      openTab: (t, view) => openTabRef.current(t, view),
     });
   }, [registerEditor, tpl]);
 
@@ -130,7 +177,12 @@ export function TemplateEditorPage() {
     next.delete('full');
     setSp(next, { replace: true });
   };
-  openTabRef.current = selectTab;
+  openTabRef.current = (value, view) => {
+    const next = editorDestination(value);
+    if (next.dataView) setDataView(next.dataView);
+    if (view === 'queries') setDataView(view);
+    selectTab(next.tab);
+  };
   const setFull = (v: boolean) => {
     const next = new URLSearchParams(sp);
     if (v) next.set('full', '1');
@@ -205,7 +257,7 @@ export function TemplateEditorPage() {
           />
         </div>
       )}
-      {(tab === 'data' || tab === 'params') && datasources.error && (
+      {tab === 'data' && datasources.error && (
         <div style={{ marginBottom: 12 }}>
           <ErrorAlert
             error={datasources.error}
@@ -222,25 +274,58 @@ export function TemplateEditorPage() {
           ))}
         </TabList>
       </TabProvider>
-      <div style={{ marginTop: 16 }}>
+      <div className="cr-editor-content">
         {/* Документ не размонтируется при переключении вкладок: сессия OnlyOffice не прерывается. */}
-        {(documentVisited || tab === 'document') && (
+        {documentVisited && (
           <div hidden={tab !== 'document'}>
             <DocumentTab {...tabProps} full={full} onFull={setFull} lock={lock} />
           </div>
         )}
-        {tab === 'data' && <DataTab {...tabProps} />}
-        {tab === 'charts' && <ChartsTab {...tabProps} />}
-        {tab === 'pdf' && <PdfTab template={tpl} />}
-        {tab === 'params' && <ParamsTab template={tpl} datasources={tabProps.datasources} />}
-        {tab === 'preview' && <PreviewTab {...tabProps} />}
-        {tab === 'settings' && (
-          <SettingsTab
-            template={tpl}
-            datasources={tabProps.datasources}
-            datasourcesError={datasources.error}
-            holder={documentVisited ? lock.holder : undefined}
-          />
+        {dataVisited && (
+          <div hidden={tab !== 'data'}>
+            <DataWorkspace
+              {...tabProps}
+              active={tab === 'data'}
+              view={dataView}
+              onView={setDataView}
+            />
+          </div>
+        )}
+        {resultVisited && (
+          <div hidden={tab !== 'result'}>
+            <div className="cr-editor-workspace">
+              <SegmentedRadioGroup
+                aria-label={t('editor:tab.result')}
+                value={resultView}
+                onUpdate={(value) => setResultView(value as ResultView)}
+                options={[
+                  { value: 'charts', content: t('editor:tab.charts') },
+                  { value: 'pdf', content: t('editor:tab.pdf') },
+                  { value: 'preview', content: t('editor:tab.preview') },
+                ]}
+              />
+              <div hidden={resultView !== 'charts'}>
+                <ChartsTab {...tabProps} active={tab === 'result' && resultView === 'charts'} />
+              </div>
+              <div hidden={resultView !== 'pdf'}>
+                <PdfTab template={tpl} active={tab === 'result' && resultView === 'pdf'} />
+              </div>
+              <div hidden={resultView !== 'preview'}>
+                <PreviewTab {...tabProps} />
+              </div>
+            </div>
+          </div>
+        )}
+        {settingsVisited && (
+          <div hidden={tab !== 'settings'}>
+            <SettingsTab
+              template={tpl}
+              datasources={tabProps.datasources}
+              datasourcesError={datasources.error}
+              holder={documentVisited ? lock.holder : undefined}
+              active={tab === 'settings'}
+            />
+          </div>
         )}
       </div>
     </>

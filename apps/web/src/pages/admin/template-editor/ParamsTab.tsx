@@ -2,6 +2,7 @@ import type {
   DatasourceKind,
   DatasourceOption,
   ParamOptionsResult,
+  ParamsInput,
   ParamType,
   ParamValue,
   TemplateAdminDetails,
@@ -37,7 +38,7 @@ import {
 } from '../../../features/assistant/bridge';
 import { i18n } from '../../../i18n';
 import { formatOptions, parseOptions, pickParams } from '../../../lib/params';
-import { applyTemplate, useTestParams } from './editorState';
+import { applyTemplate } from './editorState';
 
 interface Draft {
   id: number;
@@ -213,9 +214,13 @@ function toggleMultiple(v: ParamValue, multiple: boolean): ParamValue {
 export function ParamsTab({
   template,
   datasources,
+  testParams: testValues = {},
+  active = true,
 }: {
   template: TemplateAdminDetails;
   datasources: DatasourceOption[];
+  testParams?: ParamsInput;
+  active?: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -225,7 +230,6 @@ export function ParamsTab({
     tpl.params.map((p) => toDraft(p, nextId.current++, tpl.datasourceId));
   const [baseline, setBaseline] = useState(template);
   const [drafts, setDrafts] = useState<Draft[]>(() => makeDrafts(template));
-  const [testValues] = useTestParams(template.id, template.params);
   const testParams = pickParams(template.params, testValues);
   const strip = (ds: Draft[]) => JSON.stringify(ds.map(({ id: _id, ...rest }) => rest));
   const dirty =
@@ -241,6 +245,7 @@ export function ParamsTab({
   // Мост ассистента (§51.5): черновик уходит в запрос чата (невалидные параметры отсеивает мост),
   // карточки параметров применяются в черновик.
   const bridge = useOptionalAssistantBridge();
+  const registerDraft = bridge?.registerDraft;
   const registerTab = bridge?.registerTab;
   const takePending = bridge?.takePending;
   const draftsRef = useRef(drafts);
@@ -260,16 +265,19 @@ export function ParamsTab({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   useEffect(() => {
-    if (!registerTab || !takePending) return;
+    if (!registerDraft) return;
+    return registerDraft({ kind: 'param', draft: () => draftsRef.current.map(toParam) });
+  }, [registerDraft]);
+  useEffect(() => {
+    if (!active || !registerTab || !takePending) return;
     const off = registerTab({
       kind: 'param',
-      draft: () => draftsRef.current.map(toParam),
       apply: (c) => applyRef.current(c),
       dirty: () => dirtyRef.current,
     });
     takePending('param').forEach((c) => applyRef.current(c));
     return off;
-  }, [registerTab, takePending]);
+  }, [active, registerTab, takePending]);
 
   const save = useMutation({
     mutationFn: () => api.templates.saveParams(template.id, drafts.map(toParam)),

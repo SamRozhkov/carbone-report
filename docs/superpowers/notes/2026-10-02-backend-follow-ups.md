@@ -51,6 +51,7 @@
 
 - [x] Перевести CSP из Report-Only в строгий режим после E2E с OnlyOffice и Monaco в браузере. Сделано: заголовок `Content-Security-Policy` с прежним текстом политики, ослаблений не понадобилось. Smoke проверяет наличие строгого заголовка и отсутствие Report-Only.
 - [x] E2E собирает нарушения CSP из консоли и событий `securitypolicyviolation` на наших страницах. Результат: 0 нарушений. Ответы `/onlyoffice/` нашу CSP не несут (в `common.conf` для этого location не подключён `security-headers.conf`), поэтому ноль означает: политика наших страниц и их `frame-src` не мешают редактору. Собственную политику Document Server E2E не проверяет.
+- [ ] После каждого обновления OnlyOffice Document Server или `@onlyoffice/document-editor-react` повторить E2E редактора и проверить inline-обработчики. Если интеграция их больше не создаёт, удалить `script-src-attr 'unsafe-inline'` из `docker/nginx/security-headers.conf`. До удаления учитывать: исключение действует на весь ответ SPA, а `script-src 'self'` остаётся ограниченным.
 
 ## Фронтенд (План 2): отложенное
 

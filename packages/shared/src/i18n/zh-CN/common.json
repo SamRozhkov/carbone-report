@@ -6,6 +6,9 @@
     "user": "用户"
   },
   "nav": {
+    "work": "工作",
+    "constructor": "模板设计",
+    "administration": "管理",
     "reports": "报表",
     "history": "历史记录",
     "signature": "我的签名",
@@ -13,6 +16,7 @@
     "datasources": "数据源",
     "users": "用户",
     "assistant": "助手",
+    "assistantSettings": "助手设置",
     "groups": "用户组",
     "categories": "类别",
     "access": "报表访问权限",
@@ -123,6 +127,8 @@
   "param": {
     "multipleHint": "多个值以逗号分隔",
     "waitingFor": "请先选择：{{names}}",
+    "optionsLoading": "正在加载选项…",
+    "optionsEmpty": "未找到选项",
     "selectAll": "全选",
     "deselectAll": "全部取消"
   },

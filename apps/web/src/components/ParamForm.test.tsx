@@ -67,9 +67,13 @@ const params: TemplateParamDto[] = [
 function Harness({
   onChange,
   errors,
+  params: ps = params,
+  collapseOptional = false,
 }: {
   onChange: (v: ParamsInput) => void;
   errors?: Record<string, string>;
+  params?: TemplateParamDto[];
+  collapseOptional?: boolean;
 }) {
   const [values, setValues] = useState<ParamsInput>({
     company: null,
@@ -80,9 +84,10 @@ function Harness({
   return (
     <ParamForm
       templateId="t1"
-      params={params}
+      params={ps}
       values={values}
       errors={errors}
+      collapseOptional={collapseOptional}
       onChange={(v) => {
         setValues(v);
         onChange(v);
@@ -95,9 +100,35 @@ describe('ParamForm', () => {
   it('поля по типам, обязательные помечены *', async () => {
     renderWithProviders(<Harness onChange={() => {}} />);
     expect(await screen.findByText('Компания *')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Компания *' }).closest('.cr-form')).toHaveClass(
+      'cr-form-layout',
+    );
     expect(screen.getByText('Лимит')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'С НДС' })).toBeInTheDocument();
     expect(screen.getByText('Статус')).toBeInTheDocument();
+  });
+
+  it('required-first: обязательные видимы, optional свернуты со счётчиком заполненных', async () => {
+    renderWithProviders(
+      <Harness
+        onChange={() => {}}
+        params={[params[1]!, params[2]!, params[0]!, params[3]!]}
+        collapseOptional
+      />,
+    );
+    const required = await screen.findByRole('textbox', { name: 'Компания *' });
+    const summary = screen.getByText('Дополнительные параметры (2)');
+    const advanced = summary.closest('details');
+    expect(advanced).not.toBeNull();
+    expect(advanced).not.toHaveAttribute('open');
+    expect(required.closest('details')).toBeNull();
+    expect(required.compareDocumentPosition(advanced!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole('spinbutton', { name: 'Лимит', hidden: true }).closest('details')).toBe(
+      advanced,
+    );
+    await userEvent.click(summary);
+    expect(advanced).toHaveAttribute('open');
+    expect(screen.getByRole('spinbutton', { name: 'Лимит' })).toBeVisible();
   });
 
   it('ввод строки и флага меняет значения; пустая строка → null', async () => {
@@ -110,6 +141,19 @@ describe('ParamForm', () => {
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ company: null }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'С НДС' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ withVat: true }));
+  });
+
+  it('ошибка boolean связана с флажком через стабильный id и aria-атрибуты', async () => {
+    renderWithProviders(
+      <Harness onChange={() => {}} errors={{ withVat: 'недопустимое значение флага' }} />,
+    );
+    const checkbox = await screen.findByRole('checkbox', { name: 'С НДС' });
+    const message = screen.getByText('недопустимое значение флага');
+    expect(message).toHaveAttribute('id', expect.any(String));
+    expect(message.id).not.toBe('');
+    expect(checkbox).toHaveAttribute('aria-invalid', 'true');
+    expect(checkbox).toHaveAttribute('aria-describedby', message.id);
+    expect(checkbox).toHaveAccessibleDescription('недопустимое значение флага');
   });
 
   it('ошибки показываются у полей', async () => {
@@ -185,10 +229,12 @@ function QHarness({
   params: ps,
   initial,
   onChange,
+  collapseOptional = false,
 }: {
   params: TemplateParamDto[];
   initial: ParamsInput;
   onChange: (v: ParamsInput) => void;
+  collapseOptional?: boolean;
 }) {
   const [values, setValues] = useState<ParamsInput>(initial);
   return (
@@ -196,6 +242,7 @@ function QHarness({
       templateId="t1"
       params={ps}
       values={values}
+      collapseOptional={collapseOptional}
       onChange={(v) => {
         setValues(v);
         onChange(v);
@@ -214,9 +261,34 @@ describe('ParamForm: SQL-список', () => {
     renderWithProviders(
       <QHarness params={qParams} initial={{ region: null, city: null }} onChange={() => {}} />,
     );
-    expect(await screen.findByText('сначала выберите: Регион')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Город' })).toBeDisabled();
+    const hint = await screen.findByText('сначала выберите: Регион');
+    const city = screen.getByRole('combobox', { name: 'Город' });
+    expect(hint).toHaveAttribute('id', expect.any(String));
+    expect(city).toBeDisabled();
+    expect(city).toHaveAttribute('aria-describedby', hint.id);
+    expect(city).toHaveAccessibleDescription('сначала выберите: Регион');
     expect(screen.getByRole('combobox', { name: 'Регион *' })).toBeEnabled();
+  });
+
+  it('загрузка вариантов показана inline и связана с полем', async () => {
+    mockApi([optionsRoute({ region: regions })]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const impl = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes('/options')) await gate;
+      return impl(input, init);
+    });
+    renderWithProviders(
+      <QHarness params={[qParams[0]!]} initial={{ region: null }} onChange={() => {}} />,
+    );
+    const hint = await screen.findByText('Загружаем варианты…');
+    const region = screen.getByRole('combobox', { name: 'Регион *' });
+    expect(region).toHaveAccessibleDescription('Загружаем варианты…');
+    expect(hint).toHaveAttribute('data-testid', 'field-hint');
+    release();
+    await waitFor(() => expect(screen.queryByText('Загружаем варианты…')).not.toBeInTheDocument());
   });
 
   it('после выбора родителя варианты грузятся с его значением', async () => {
@@ -310,7 +382,13 @@ describe('ParamForm: SQL-список', () => {
       <QHarness params={ps} initial={{ region: 1, cities: null }} onChange={vi.fn()} />,
     );
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Города' })).toBeEnabled());
-    await userEvent.click(screen.getByRole('combobox', { name: 'Города' }));
+    const cities = screen.getByRole('combobox', { name: 'Города' });
+    expect(await screen.findByText('Варианты не найдены')).toHaveAttribute(
+      'data-testid',
+      'field-hint',
+    );
+    expect(cities).toHaveAccessibleDescription('Варианты не найдены');
+    await userEvent.click(cities);
     expect(await screen.findByRole('checkbox', { name: 'Выбрать все' })).toBeDisabled();
   });
 
@@ -355,6 +433,33 @@ describe('ParamForm: SQL-список', () => {
     );
     const msg = await screen.findByText('ошибка SQL: relation "x" does not exist');
     expect(msg).toHaveAttribute('data-testid', 'field-error');
+  });
+
+  it('ошибка вариантов optional query раскрывает секцию и связана с контролом', async () => {
+    mockApi([
+      optionsRoute({
+        city: () => ({
+          status: 400,
+          body: { error: { code: 'SQL_ERROR', message: 'не удалось загрузить города' } },
+        }),
+      }),
+    ]);
+    renderWithProviders(
+      <QHarness
+        params={[params[0]!, q('city', 'Город', [])]}
+        initial={{ company: null, city: null }}
+        onChange={() => {}}
+        collapseOptional
+      />,
+    );
+    const advanced = screen.getByText('Дополнительные параметры (0)').closest('details');
+    expect(advanced).not.toHaveAttribute('open');
+    const msg = await screen.findByText('не удалось загрузить города');
+    await waitFor(() => expect(advanced).toHaveAttribute('open'));
+    expect(msg).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Город' })).toHaveAccessibleDescription(
+      'не удалось загрузить города',
+    );
   });
 });
 

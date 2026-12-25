@@ -16,7 +16,7 @@ import {
   type SelectRenderPopup,
 } from '@gravity-ui/uikit';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/endpoints';
 import { errorMessage } from '../api/errors';
@@ -37,6 +37,7 @@ export function ParamField({ param, value, onChange, error, disabled, label }: P
   const { t } = useTranslation();
   const caption = (label ?? param.label) + (param.required && !label ? ' *' : '');
   const invalid = error ? ('invalid' as const) : undefined;
+  const errorId = `${useId()}-error`;
 
   switch (param.type) {
     case 'boolean':
@@ -48,9 +49,19 @@ export function ParamField({ param, value, onChange, error, disabled, label }: P
             disabled={disabled}
             content={caption}
             size="l"
+            controlProps={{
+              'aria-invalid': error ? true : undefined,
+              'aria-describedby': error ? errorId : undefined,
+            }}
           />
           {error && (
-            <Text color="danger" variant="body-short">
+            <Text
+              color="danger"
+              variant="body-short"
+              id={errorId}
+              className="cr-field-description"
+              data-testid="field-error"
+            >
               {error}
             </Text>
           )}
@@ -182,6 +193,7 @@ interface QueryParamFieldProps {
   onChange: (v: ParamValue) => void;
   /** Грузятся ли варианты (включая ожидание debounce). Вызывается при изменении. */
   onLoadingChange: (loading: boolean) => void;
+  onErrorChange: (error: string | undefined) => void;
   error?: string;
   disabled?: boolean;
 }
@@ -194,6 +206,7 @@ function QueryParamField({
   values,
   onChange,
   onLoadingChange,
+  onErrorChange,
   error,
   disabled,
 }: QueryParamFieldProps) {
@@ -233,6 +246,14 @@ function QueryParamField({
   }, [loading]);
   useEffect(() => () => onLoadingRef.current(false), []);
 
+  const optionsError = options.error ? errorMessage(options.error) : undefined;
+  const onErrorRef = useRef(onErrorChange);
+  onErrorRef.current = onErrorChange;
+  useEffect(() => {
+    onErrorRef.current(optionsError);
+  }, [optionsError]);
+  useEffect(() => () => onErrorRef.current(undefined), []);
+
   // Варианты сменились — убираем значения, которых в них больше нет. onChange только при изменении.
   // Пока ждём debounce, варианты относятся к прежним родителям — ничего не сбрасываем.
   const allowedKey = !parentsReady
@@ -261,8 +282,12 @@ function QueryParamField({
   const hint =
     waiting.length > 0
       ? t('common:param.waitingFor', { names: waiting.map(label).join(', ') })
-      : undefined;
-  const shownError = error ?? (options.error ? errorMessage(options.error) : undefined);
+      : loading
+        ? t('common:param.optionsLoading')
+        : data?.options.length === 0
+          ? t('common:param.optionsEmpty')
+          : undefined;
+  const shownError = error ?? optionsError;
   const allValues = (data?.options ?? []).map((o) => String(o.value));
   const allSelected = allValues.length > 0 && allValues.every((v) => selected.includes(v));
   // «Выбрать все» — весь список вариантов (без учёта строки поиска), повторно — снять выбор.
@@ -314,6 +339,8 @@ export interface ParamFormProps {
   onChange: (v: ParamsInput) => void;
   errors?: Record<string, string>;
   disabled?: boolean;
+  /** На форме запуска необязательные поля собираются после обязательных в collapsed-секцию. */
+  collapseOptional?: boolean;
   /** Грузятся ли варианты хотя бы одного SQL-параметра. Вызывается при изменении. */
   onOptionsLoadingChange?: (loading: boolean) => void;
 }
@@ -325,8 +352,11 @@ export function ParamForm({
   onChange,
   errors,
   disabled,
+  collapseOptional = false,
   onOptionsLoadingChange,
 }: ParamFormProps) {
+  const { t } = useTranslation();
+  const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
   // Несколько полей могут сбросить значения в одном коммите: копим изменения поверх последних.
   const latest = useRef(values);
   latest.current = values;
@@ -347,31 +377,55 @@ export function ParamForm({
     anyLoading.current = next;
     onLoadingRef.current?.(next);
   };
+  const setFieldError = (name: string, error: string | undefined) => {
+    setOptionErrors((current) => {
+      if (current[name] === error || (!error && !Object.hasOwn(current, name))) return current;
+      const next = { ...current };
+      if (error) next[name] = error;
+      else delete next[name];
+      return next;
+    });
+  };
+  const renderParam = (p: TemplateParamDto) =>
+    p.type === 'query' ? (
+      <QueryParamField
+        key={p.name}
+        templateId={templateId}
+        param={p}
+        params={params}
+        values={values}
+        error={errors?.[p.name]}
+        disabled={disabled}
+        onChange={(v) => set(p.name, v)}
+        onLoadingChange={(l) => setFieldLoading(p.name, l)}
+        onErrorChange={(error) => setFieldError(p.name, error)}
+      />
+    ) : (
+      <ParamField
+        key={p.name}
+        param={p}
+        value={values[p.name] ?? null}
+        error={errors?.[p.name]}
+        disabled={disabled}
+        onChange={(v) => set(p.name, v)}
+      />
+    );
+  if (!collapseOptional) {
+    return <div className="cr-form cr-form-layout">{params.map(renderParam)}</div>;
+  }
+
+  const required = params.filter((p) => p.required);
+  const optional = params.filter((p) => !p.required);
+  const filledOptional = optional.filter((p) => !isEmptyParam(values[p.name])).length;
+  const hasOptionalErrors = optional.some((p) => errors?.[p.name] || optionErrors[p.name]);
   return (
-    <div className="cr-form">
-      {params.map((p) =>
-        p.type === 'query' ? (
-          <QueryParamField
-            key={p.name}
-            templateId={templateId}
-            param={p}
-            params={params}
-            values={values}
-            error={errors?.[p.name]}
-            disabled={disabled}
-            onChange={(v) => set(p.name, v)}
-            onLoadingChange={(l) => setFieldLoading(p.name, l)}
-          />
-        ) : (
-          <ParamField
-            key={p.name}
-            param={p}
-            value={values[p.name] ?? null}
-            error={errors?.[p.name]}
-            disabled={disabled}
-            onChange={(v) => set(p.name, v)}
-          />
-        ),
+    <div className="cr-form cr-form-layout">
+      {required.map(renderParam)}
+      {optional.length > 0 && (
+        <details className="cr-form-optional" open={hasOptionalErrors || undefined}>
+          <summary>{t('reports:run.advanced', { count: filledOptional })}</summary>
+          <div className="cr-form-section">{optional.map(renderParam)}</div>
+        </details>
       )}
     </div>
   );

@@ -6,6 +6,9 @@
     "user": "User"
   },
   "nav": {
+    "work": "Work",
+    "constructor": "Template builder",
+    "administration": "Administration",
     "reports": "Reports",
     "history": "History",
     "signature": "My signature",
@@ -13,6 +16,7 @@
     "datasources": "Data sources",
     "users": "Users",
     "assistant": "Assistant",
+    "assistantSettings": "Assistant settings",
     "groups": "Groups",
     "categories": "Categories",
     "access": "Report access",
@@ -124,6 +128,8 @@
   "param": {
     "multipleHint": "several values — separated by commas",
     "waitingFor": "select first: {{names}}",
+    "optionsLoading": "Loading options…",
+    "optionsEmpty": "No options found",
     "selectAll": "Select all",
     "deselectAll": "Clear all"
   },

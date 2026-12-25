@@ -1,5 +1,17 @@
-import { Text } from '@gravity-ui/uikit';
-import { useId, type ReactNode } from 'react';
+import { DatePicker } from '@gravity-ui/date-components';
+import { NumberInput, Select, Text, TextArea, TextInput } from '@gravity-ui/uikit';
+import { cloneElement, isValidElement, useId, type ReactNode } from 'react';
+
+interface ControlProps {
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
+  'aria-describedby'?: string;
+  controlProps?: {
+    'aria-label'?: string;
+    'aria-labelledby'?: string;
+    'aria-describedby'?: string;
+  };
+}
 
 export function Field({
   label,
@@ -16,20 +28,83 @@ export function Field({
   children: ReactNode;
 }) {
   const id = useId();
+  const labelId = `${id}-label`;
+  const descriptionId = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  const control = isValidElement<ControlProps>(children) ? children : null;
+  const hasControlProps =
+    control?.type === TextInput ||
+    control?.type === NumberInput ||
+    control?.type === TextArea ||
+    !!control?.props.controlProps;
+  let describedControl = children;
+  const isControl =
+    control &&
+    (control.type === TextInput ||
+      control.type === NumberInput ||
+      control.type === Select ||
+      control.type === DatePicker ||
+      control.type === TextArea ||
+      (typeof control.type === 'string' &&
+        ['input', 'select', 'textarea', 'button'].includes(control.type)));
+
+  if (control && isControl && !group && descriptionId) {
+    const directProps: Pick<ControlProps, 'aria-labelledby' | 'aria-describedby'> = {};
+    const nestedProps: NonNullable<ControlProps['controlProps']> = {
+      ...control.props.controlProps,
+    };
+    const target = hasControlProps ? nestedProps : directProps;
+    if (
+      descriptionId &&
+      !control.props['aria-describedby'] &&
+      !control.props.controlProps?.['aria-describedby']
+    ) {
+      target['aria-describedby'] = descriptionId;
+    }
+    if (
+      !control.props['aria-label'] &&
+      !control.props['aria-labelledby'] &&
+      !control.props.controlProps?.['aria-label'] &&
+      !control.props.controlProps?.['aria-labelledby']
+    ) {
+      target['aria-labelledby'] = labelId;
+    }
+    describedControl = cloneElement(
+      control,
+      hasControlProps ? { controlProps: nestedProps } : directProps,
+    );
+  }
+
   const Root = group ? 'div' : 'label';
   return (
-    <Root className="cr-field" {...(group ? { role: 'group', 'aria-labelledby': id } : {})}>
-      <Text variant="subheader-1" id={group ? id : undefined}>
+    <Root
+      className="cr-field"
+      {...(group
+        ? { role: 'group', 'aria-labelledby': labelId, 'aria-describedby': descriptionId }
+        : {})}
+    >
+      <Text variant="subheader-1" id={labelId}>
         {label}
       </Text>
-      {children}
+      {describedControl}
       {hint && !error && (
-        <Text color="secondary" variant="caption-2" data-testid="field-hint">
+        <Text
+          color="secondary"
+          variant="caption-2"
+          id={`${id}-hint`}
+          className="cr-field-description"
+          data-testid="field-hint"
+        >
           {hint}
         </Text>
       )}
       {error && (
-        <Text color="danger" variant="body-short" data-testid="field-error">
+        <Text
+          color="danger"
+          variant="body-short"
+          id={`${id}-error`}
+          className="cr-field-description"
+          data-testid="field-error"
+        >
           {error}
         </Text>
       )}

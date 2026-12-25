@@ -16,6 +16,7 @@
     "andMore": "and {{n}} more"
   },
   "tab": {
+    "result": "Result",
     "document": "Document",
     "data": "Data",
     "charts": "Charts",
@@ -109,6 +110,7 @@
     "word_no": "no"
   },
   "data": {
+    "queries": "Queries",
     "saved": "Queries saved",
     "modeShort_list": "list",
     "modeShort_single": "single row",

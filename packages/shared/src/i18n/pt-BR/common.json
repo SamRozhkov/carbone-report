@@ -6,6 +6,9 @@
     "user": "Usuário"
   },
   "nav": {
+    "work": "Trabalho",
+    "constructor": "Construtor",
+    "administration": "Administração",
     "reports": "Relatórios",
     "history": "Histórico",
     "signature": "Minha assinatura",
@@ -13,6 +16,7 @@
     "datasources": "Fontes de dados",
     "users": "Usuários",
     "assistant": "Assistente",
+    "assistantSettings": "Configurações do assistente",
     "groups": "Grupos",
     "categories": "Categorias",
     "access": "Acesso aos relatórios",
@@ -125,6 +129,8 @@
   "param": {
     "multipleHint": "vários valores — separados por vírgula",
     "waitingFor": "selecione primeiro: {{names}}",
+    "optionsLoading": "Carregando opções…",
+    "optionsEmpty": "Nenhuma opção encontrada",
     "selectAll": "Selecionar tudo",
     "deselectAll": "Desmarcar tudo"
   },

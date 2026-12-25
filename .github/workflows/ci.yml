@@ -71,11 +71,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
       - name: pyHanko для проверки подписи PDF
         run: pipx install pyhanko-cli==0.6.0
+      - name: Предзагрузка frontend Dockerfile
+        run: docker pull docker/dockerfile:1.7
       - run: pnpm test:int
         env:
           TEST_ONLYOFFICE: '1'
           REQUIRE_QPDF: '1'
           REQUIRE_PYHANKO: '1'
+          DEBUG: 'testcontainers:build'
 
   chart:
     name: Чарт Helm

@@ -26,12 +26,14 @@ export function SettingsTab({
   datasources,
   datasourcesError,
   holder,
+  active = true,
 }: {
   template: TemplateAdminDetails;
   datasources: DatasourceOption[];
   datasourcesError?: Error | null;
   /** Номер вкладки «Документ» этой страницы: собственная блокировка замене файла не мешает (§38.2). */
   holder?: string;
+  active?: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -64,7 +66,7 @@ export function SettingsTab({
   const stale = template.updatedAt !== baseline.updatedAt;
   if (stale && !dirty) reseed(template);
   // Правки настроек не теряются при применении карточки ассистента (§51.5).
-  useBridgeDirty(dirty);
+  useBridgeDirty(active && dirty);
 
   const save = useMutation({
     mutationFn: () =>
@@ -189,7 +191,7 @@ export function SettingsTab({
           </>
         )}
       </div>
-      <AccessSection templateId={template.id} />
+      <AccessSection templateId={template.id} active={active} />
       {template.canManageEditors && <EditorsBlock template={template} />}
       <div className="cr-field" style={{ marginTop: 16 }}>
         <Text variant="subheader-1">{t('editor:settings.replaceFile')}</Text>
@@ -213,7 +215,7 @@ export function SettingsTab({
 }
 
 /** Кто видит шаблон: «доступно всем», категория и группы. */
-function AccessSection({ templateId }: { templateId: string }) {
+function AccessSection({ templateId, active }: { templateId: string; active: boolean }) {
   const { t } = useTranslation();
   const headingId = useId();
   const access = useQuery({
@@ -228,7 +230,7 @@ function AccessSection({ templateId }: { templateId: string }) {
     setBaseline(access.data);
     setForm(access.data);
   }
-  useBridgeDirty(dirty);
+  useBridgeDirty(active && dirty);
 
   const save = useSaveTemplateAccess(templateId, (saved) => {
     setBaseline(saved);

@@ -1,9 +1,9 @@
 import type { TemplateSummary } from '@carbone-reports/shared';
-import { Card, Label, Loader, Text, TextInput } from '@gravity-ui/uikit';
+import { Label, Loader, Select, Text, TextInput } from '@gravity-ui/uikit';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { api } from '../api/endpoints';
 import { usePermissions } from '../app/permissions';
 import { ErrorAlert } from '../components/ErrorAlert';
@@ -41,15 +41,19 @@ export function ReportsPage() {
   const { canAuthor } = usePermissions();
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<string | null>(null);
   const templates = useQuery({ queryKey: ['templates'], queryFn: api.templates.list });
 
   const q = query.trim().toLowerCase();
   const all = templates.data ?? [];
+  const allSections = sectionsOf(all);
   const items = all.filter(
-    (tpl) => !q || tpl.name.toLowerCase().includes(q) || tpl.description.toLowerCase().includes(q),
+    (tpl) =>
+      (category === null || (tpl.category?.id ?? '') === category) &&
+      (!q || tpl.name.toLowerCase().includes(q) || tpl.description.toLowerCase().includes(q)),
   );
-  // Заголовки нужны, только если в каталоге больше одного раздела; пустые после поиска скрываем.
-  const showTitles = sectionsOf(all).length > 1;
+  // Заголовки нужны, только если в каталоге больше одного раздела; пустые после фильтрации скрываем.
+  const showTitles = allSections.length > 1;
   const sections = sectionsOf(items);
 
   let empty: string | null = null;
@@ -60,28 +64,55 @@ export function ReportsPage() {
   }
 
   return (
-    <>
+    <div className="cr-catalog">
       <PageHeader
         title={t('reports:list.title')}
         actions={
-          <TextInput
-            placeholder={t('reports:list.search')}
-            value={query}
-            onUpdate={setQuery}
-            hasClear
-            controlProps={{ 'aria-label': t('reports:list.searchLabel') }}
-          />
+          <div className="cr-catalog-filters">
+            <TextInput
+              placeholder={t('reports:list.search')}
+              value={query}
+              onUpdate={setQuery}
+              hasClear
+              controlProps={{ 'aria-label': t('reports:list.searchLabel') }}
+            />
+            <Select
+              aria-label={t('reports:list.category')}
+              value={[category ?? 'all']}
+              onUpdate={([value]) =>
+                setCategory(value === undefined || value === 'all' ? null : value)
+              }
+              options={[
+                { value: 'all', content: t('reports:list.allCategories') },
+                ...allSections.map((section) => ({
+                  value: section.key,
+                  content: section.title,
+                })),
+              ]}
+              width={220}
+            />
+          </div>
         }
       />
       <ErrorAlert error={templates.error} />
-      {templates.isPending && <Loader />}
-      {empty && <Text color="secondary">{empty}</Text>}
-      {showTitles ? (
-        sections.map((s) => <CatalogSection key={s.key} section={s} />)
-      ) : (
-        <Cards items={items} />
+      {templates.isPending && (
+        <div className="cr-catalog-state" role="status">
+          <Loader />
+          <Text color="secondary">{t('reports:list.loading')}</Text>
+        </div>
       )}
-    </>
+      {empty && (
+        <div className="cr-catalog-state">
+          <Text color="secondary">{empty}</Text>
+        </div>
+      )}
+      {items.length > 0 &&
+        (showTitles ? (
+          sections.map((s) => <CatalogSection key={s.key} section={s} />)
+        ) : (
+          <CatalogList items={items} />
+        ))}
+    </div>
   );
 }
 
@@ -92,40 +123,37 @@ function CatalogSection({ section }: { section: Section }) {
       <Text variant="subheader-3" as="h2" id={headingId}>
         {section.title}
       </Text>
-      <Cards items={section.items} />
+      <CatalogList items={section.items} />
     </section>
   );
 }
 
-function Cards({ items }: { items: TemplateSummary[] }) {
-  const navigate = useNavigate();
+function CatalogList({ items }: { items: TemplateSummary[] }) {
   const { t } = useTranslation();
   return (
-    <div className="cr-cards">
+    <ul className="cr-catalog-list">
       {items.map((tpl) => (
-        <Card
-          key={tpl.id}
-          type="action"
-          view="outlined"
-          className="cr-card"
-          onClick={() => navigate(`/reports/${tpl.id}`)}
-        >
-          <Text variant="subheader-2" as="div">
-            {tpl.name}
-          </Text>
-          {tpl.description && (
-            <Text color="secondary" as="div">
-              {tpl.description}
+        <li key={tpl.id} className="cr-catalog-row">
+          <div className="cr-catalog-row-main">
+            <Text variant="subheader-2" as="div">
+              <Link className="cr-catalog-link" to={`/reports/${tpl.id}`}>
+                {tpl.name}
+              </Link>
             </Text>
-          )}
-          <div className="cr-card-meta">
+            {tpl.description && (
+              <Text color="secondary" as="div">
+                {tpl.description}
+              </Text>
+            )}
+          </div>
+          <div className="cr-catalog-meta">
             <Label size="xs">{tpl.fileExt.toUpperCase()}</Label>
             <Text variant="caption-2" color="secondary">
               {t('reports:list.updated', { date: formatDate(tpl.updatedAt) })}
             </Text>
           </div>
-        </Card>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

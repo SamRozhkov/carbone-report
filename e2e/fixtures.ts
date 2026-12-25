@@ -72,6 +72,17 @@ export async function logoutUi(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/login/);
 }
 
+/** После восстановления и закрытых вкладок редактор может быть свободен или закреплён за другой вкладкой admin. */
+export async function ensureDocumentEditing(page: Page): Promise<void> {
+  const editing = page.getByText('Вы редактируете');
+  const start = page.getByRole('button', { name: 'Начать редактирование' });
+  const editHere = page.getByRole('button', { name: 'Редактировать здесь' });
+  await expect(editing.or(start).or(editHere)).toBeVisible({ timeout: 90_000 });
+  if (await start.isVisible()) await start.click();
+  else if (await editHere.isVisible()) await editHere.click();
+  await expect(editing).toBeVisible({ timeout: 60_000 });
+}
+
 export interface ApiClient {
   ctx: APIRequestContext;
   get<T>(path: string): Promise<T>;

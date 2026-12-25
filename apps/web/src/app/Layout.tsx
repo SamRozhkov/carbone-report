@@ -19,7 +19,7 @@ import {
   Sparkles,
   Sun,
 } from '@gravity-ui/icons';
-import type { AsideHeaderItem } from '@gravity-ui/navigation';
+import type { AsideHeaderItem, MenuGroup } from '@gravity-ui/navigation';
 import { AsideHeader, FooterItem } from '@gravity-ui/navigation';
 import { useToaster } from '@gravity-ui/uikit';
 import { useQueryClient } from '@tanstack/react-query';
@@ -87,39 +87,54 @@ function LayoutShell() {
     onItemClick: () => navigate(to),
   });
 
-  const menuItems: AsideHeaderItem[] = [
-    item('reports', t('common:nav.reports'), FileText, '/reports'),
-    item('history', t('common:nav.history'), ClockArrowRotateLeft, '/history'),
-    item('signature', t('common:nav.signature'), PencilToLine, '/signature'),
-  ];
   const { isAdmin, canAuthor, canManageAccess } = usePermissions();
-  const sectionItems: AsideHeaderItem[] = [
-    ...(canAuthor
-      ? [item('templates', t('common:nav.templates'), Layers, '/admin/templates')]
-      : []),
-    ...(isAdmin
-      ? [
-          item('datasources', t('common:nav.datasources'), Database, '/admin/datasources'),
-          item('users', t('common:nav.users'), Persons, '/admin/users'),
-          item('assistant', t('common:nav.assistant'), Sparkles, '/admin/assistant'),
-        ]
-      : []),
-    ...(canManageAccess
-      ? [
-          item('groups', t('common:nav.groups'), PersonsLock, '/admin/groups'),
-          item('categories', t('common:nav.categories'), Folders, '/admin/categories'),
-          item('access', t('common:nav.access'), ShieldCheck, '/admin/access'),
-        ]
-      : []),
-    // §26.3: пункт есть, только если API настроен на агент бэкапа.
-    ...(isAdmin && me?.features?.backups
-      ? [item('backups', t('common:nav.backups'), Archive, '/admin/backups')]
-      : []),
-    ...(canAuthor ? [item('help', t('common:nav.help'), CircleQuestion, '/admin/help')] : []),
+  const groups = [
+    {
+      id: 'work',
+      title: t('common:nav.work'),
+      items: [
+        item('reports', t('common:nav.reports'), FileText, '/reports'),
+        item('history', t('common:nav.history'), ClockArrowRotateLeft, '/history'),
+        item('signature', t('common:nav.signature'), PencilToLine, '/signature'),
+      ],
+    },
+    {
+      id: 'template-builder',
+      title: t('common:nav.constructor'),
+      items: [
+        ...(canAuthor
+          ? [item('templates', t('common:nav.templates'), Layers, '/admin/templates')]
+          : []),
+        ...(isAdmin
+          ? [item('datasources', t('common:nav.datasources'), Database, '/admin/datasources')]
+          : []),
+      ],
+    },
+    {
+      id: 'administration',
+      title: t('common:nav.administration'),
+      items: [
+        ...(isAdmin ? [item('users', t('common:nav.users'), Persons, '/admin/users')] : []),
+        ...(canManageAccess
+          ? [
+              item('groups', t('common:nav.groups'), PersonsLock, '/admin/groups'),
+              item('categories', t('common:nav.categories'), Folders, '/admin/categories'),
+              item('access', t('common:nav.access'), ShieldCheck, '/admin/access'),
+            ]
+          : []),
+        // §26.3: пункт есть, только если API настроен на агент бэкапа.
+        ...(isAdmin && me?.features?.backups
+          ? [item('backups', t('common:nav.backups'), Archive, '/admin/backups')]
+          : []),
+      ],
+    },
   ];
-  if (sectionItems.length > 0) {
-    menuItems.push({ id: 'admin-divider', title: '', type: 'divider' }, ...sectionItems);
-  }
+  const menuGroups: MenuGroup[] = groups
+    .filter((group) => group.items.length > 0)
+    .map(({ id, title }) => ({ id, title }));
+  const menuItems: AsideHeaderItem[] = groups.flatMap((group) =>
+    group.items.map((menuItem) => ({ ...menuItem, groupId: group.id })),
+  );
 
   const signOut = async (
     call: () => Promise<void>,
@@ -145,6 +160,7 @@ function LayoutShell() {
   return (
     <>
       <AsideHeader
+        className="cr-shell"
         logo={{
           text: 'Carbone Reports',
           icon: FileText,
@@ -154,20 +170,39 @@ function LayoutShell() {
           },
         }}
         compact={compact}
+        compactTransition={false}
         onChangeCompact={setCompact}
         menuItems={menuItems}
+        menuGroups={menuGroups}
         menuOverflow="scroll"
         headerDecoration
         renderFooter={({ compact: isCompact }) => (
           <>
             {me?.features?.assistant && (
               <FooterItem
-                id="assistant"
+                id="assistant-panel"
                 title={t('common:assistant.open')}
                 icon={Sparkles}
                 compact={isCompact}
                 current={assistant.open}
                 onItemClick={() => assistant.setOpen(!assistant.open)}
+              />
+            )}
+            {isAdmin && (
+              <FooterItem
+                {...item(
+                  'assistant-settings',
+                  t('common:nav.assistantSettings'),
+                  Sparkles,
+                  '/admin/assistant',
+                )}
+                compact={isCompact}
+              />
+            )}
+            {canAuthor && (
+              <FooterItem
+                {...item('help', t('common:nav.help'), CircleQuestion, '/admin/help')}
+                compact={isCompact}
               />
             )}
             <FooterItem

@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { changeLocale } from '../i18n';
-import { adminMe, mockApi, renderRoute, userMe } from '../test/utils';
+import { adminMe, mockApi, pickOption, renderRoute, userMe } from '../test/utils';
 
 const templates = [
   {
@@ -42,17 +42,37 @@ const finance = { id: 'c1', name: 'Финансы', sortOrder: 1 };
 const sales = { id: 'c2', name: 'Продажи', sortOrder: 0 };
 
 describe('ReportsPage', () => {
-  it('показывает шаблоны, поиск фильтрует, клик открывает генерацию', async () => {
+  it('показывает данные строки и открывает отчёт semantic link с клавиатуры', async () => {
     mockApi([userMe, { path: '/api/templates', body: templates }]);
     const { router } = renderRoute('/reports');
-    expect(await screen.findByText('Счёт')).toBeInTheDocument();
-    expect(screen.getByText('Акт сверки')).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: 'Счёт' });
+    const row = link.closest('li');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('Счёт на оплату')).toBeInTheDocument();
+    expect(within(row!).getByText('DOCX')).toBeInTheDocument();
+    expect(within(row!).getByText(/^обновлён /)).toBeInTheDocument();
+    expect(link).toHaveAttribute('href', '/reports/t1');
 
-    await userEvent.type(screen.getByLabelText('Поиск отчётов'), 'сверк');
-    expect(screen.queryByText('Счёт')).not.toBeInTheDocument();
+    link.focus();
+    expect(link).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/reports/t1'));
+  });
 
-    await userEvent.click(screen.getByText('Акт сверки'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/reports/t2'));
+  it('поиск фильтрует по названию и описанию', async () => {
+    mockApi([userMe, { path: '/api/templates', body: templates }]);
+    renderRoute('/reports');
+    await screen.findByRole('link', { name: 'Счёт' });
+
+    const search = screen.getByLabelText('Поиск отчётов');
+    await userEvent.type(search, 'оплат');
+    expect(screen.getByRole('link', { name: 'Счёт' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Акт сверки' })).not.toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, 'сверк');
+    expect(screen.queryByRole('link', { name: 'Счёт' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Акт сверки' })).toBeInTheDocument();
   });
 
   it('пустой список: админу подсказка про раздел «Шаблоны»', async () => {
@@ -156,6 +176,105 @@ describe('ReportsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('фильтр категории оставляет только выбранный раздел', async () => {
+    mockApi([
+      userMe,
+      {
+        path: '/api/templates',
+        body: [tpl('t1', 'Счёт', finance), tpl('t2', 'Продажи за месяц', sales)],
+      },
+    ]);
+    renderRoute('/reports');
+    await screen.findByRole('link', { name: 'Счёт' });
+
+    const combo = screen.getByRole('combobox', { name: 'Категория' });
+    await pickOption(combo, 'Продажи');
+    await waitFor(() => expect(combo).toHaveAttribute('aria-expanded', 'false'));
+    expect(screen.getByRole('link', { name: 'Продажи за месяц' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Счёт' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Продажи' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Финансы' })).not.toBeInTheDocument();
+  });
+
+  it('фильтр выбирает шаблоны без категории отдельно от всех категорий', async () => {
+    mockApi([
+      userMe,
+      {
+        path: '/api/templates',
+        body: [tpl('t1', 'Счёт', finance), tpl('t2', 'Сводка', null)],
+      },
+    ]);
+    renderRoute('/reports');
+    await screen.findByRole('link', { name: 'Счёт' });
+
+    const combo = screen.getByRole('combobox', { name: 'Категория' });
+    await pickOption(combo, 'Без категории');
+    await waitFor(() => expect(combo).toHaveAttribute('aria-expanded', 'false'));
+    expect(screen.getByRole('link', { name: 'Сводка' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Счёт' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Финансы' })).not.toBeInTheDocument();
+  });
+
+  it('пустой каталог пользователя отличается от отсутствия результатов', async () => {
+    mockApi([userMe, { path: '/api/templates', body: [] }]);
+    renderRoute('/reports');
+    expect(await screen.findByText('Отчётов пока нет.')).toBeInTheDocument();
+    expect(screen.queryByText('Ничего не найдено.')).not.toBeInTheDocument();
+  });
+
+  it('поиск без совпадений показывает no results и не оставляет пустых разделов', async () => {
+    mockApi([
+      userMe,
+      {
+        path: '/api/templates',
+        body: [tpl('t1', 'Счёт', finance), tpl('t2', 'Продажи за месяц', sales)],
+      },
+    ]);
+    renderRoute('/reports');
+    await screen.findByRole('link', { name: 'Счёт' });
+
+    await userEvent.type(screen.getByLabelText('Поиск отчётов'), 'отсутствует');
+    expect(await screen.findByText('Ничего не найдено.')).toBeInTheDocument();
+    expect(screen.queryByText('Отчётов пока нет.')).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('region')).toHaveLength(0);
+  });
+
+  it('ошибка загрузки отличается от пустого каталога и no results', async () => {
+    mockApi([
+      userMe,
+      {
+        path: '/api/templates',
+        status: 500,
+        body: { error: { code: 'INTERNAL', message: 'сбой сервера' } },
+      },
+    ]);
+    renderRoute('/reports');
+    expect(await screen.findByText('сбой сервера')).toBeInTheDocument();
+    expect(screen.queryByText('Отчётов пока нет.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ничего не найдено.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Загружаем отчёты…')).not.toBeInTheDocument();
+  });
+
+  it('пока каталог загружается, показывает loading без empty и error states', async () => {
+    mockApi([userMe, { path: '/api/templates', body: templates }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const impl = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes('/api/templates')) await gate;
+      return impl(input, init);
+    });
+    renderRoute('/reports');
+
+    expect(await screen.findByText('Загружаем отчёты…')).toBeInTheDocument();
+    expect(screen.queryByText('Отчётов пока нет.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ничего не найдено.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole('link', { name: 'Счёт' })).toBeInTheDocument();
+  });
+
   // §44.6: моки на латинице — кириллица на странице могла бы прийти только из кода.
   it('на en страница без кириллицы: шапка, меню, разделы, «Без категории», дата', async () => {
     await changeLocale('en', { persist: 'none' });
@@ -174,6 +293,7 @@ describe('ReportsPage', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Uncategorized' })).toBeInTheDocument();
     expect(screen.getByLabelText('Search reports')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Category' })).toBeInTheDocument();
     expect(screen.getAllByText(/^updated /)).toHaveLength(2);
     expect(document.body.textContent).not.toMatch(/[Ѐ-ӿ]/);
   });

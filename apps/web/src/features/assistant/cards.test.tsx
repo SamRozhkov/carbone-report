@@ -91,7 +91,6 @@ function Registrar({
     if (dirtyTab) {
       const tab: TabRegistration = {
         kind: 'param',
-        draft: () => saved.params,
         apply: vi.fn(),
         dirty: () => true,
       };

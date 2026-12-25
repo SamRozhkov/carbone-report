@@ -149,12 +149,14 @@ describe('Layout: сгруппированная навигация', () => {
 
     await userEvent.click(history);
     await waitFor(() => expect(router.state.location.pathname).toBe('/history'));
-    expect(history).toHaveClass(/current/);
-    expect(reports).not.toHaveClass(/current/);
+    await waitFor(() => {
+      expect(history).toHaveClass(/current/);
+      expect(reports).not.toHaveClass(/current/);
+    });
 
     await userEvent.click(reports);
     await waitFor(() => expect(router.state.location.pathname).toBe('/reports'));
-    expect(reports).toHaveClass(/current/);
+    await waitFor(() => expect(reports).toHaveClass(/current/));
   });
 
   it('scroll и footer сохраняют все действия и маршруты', async () => {

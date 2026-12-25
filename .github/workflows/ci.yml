@@ -76,6 +76,7 @@ jobs:
           TEST_ONLYOFFICE: '1'
           REQUIRE_QPDF: '1'
           REQUIRE_PYHANKO: '1'
+          DEBUG: 'testcontainers:build'
 
   chart:
     name: Чарт Helm

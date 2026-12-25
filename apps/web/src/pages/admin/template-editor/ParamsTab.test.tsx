@@ -525,7 +525,6 @@ describe('ParamsTab', () => {
   });
 
   it('«Проверить» выполняет options с тестовыми параметрами и показывает варианты', async () => {
-    localStorage.setItem('cr-test-params-t1', JSON.stringify({ from: '2026-01-01' }));
     const { calls } = mockApi([
       {
         method: 'POST',
@@ -538,7 +537,13 @@ describe('ParamsTab', () => {
         },
       },
     ]);
-    renderWithProviders(<ParamsTab datasources={datasources} template={withQuery} />);
+    renderWithProviders(
+      <ParamsTab
+        datasources={datasources}
+        template={withQuery}
+        testParams={{ from: '2026-01-01' }}
+      />,
+    );
     await userEvent.click(await screen.findByRole('button', { name: 'Проверить: параметр 2' }));
     expect(await screen.findByText(/всего вариантов: 25/)).toBeInTheDocument();
     expect(screen.getByText('Город 20 (20)')).toBeInTheDocument();

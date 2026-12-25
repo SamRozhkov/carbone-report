@@ -112,6 +112,7 @@ export function DataTab({
 
   // Мост ассистента (§51.5): черновик уходит в запрос чата, карточки запросов применяются в черновик.
   const bridge = useOptionalAssistantBridge();
+  const registerDraft = bridge?.registerDraft;
   const registerTab = bridge?.registerTab;
   const takePending = bridge?.takePending;
   const draftsRef = useRef(drafts);
@@ -131,8 +132,8 @@ export function DataTab({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   useEffect(() => {
-    if (!active || !registerTab || !takePending) return;
-    const off = registerTab({
+    if (!registerDraft) return;
+    return registerDraft({
       kind: 'query',
       draft: () =>
         draftsRef.current.map(({ key, mode, sql, datasourceId }) => ({
@@ -141,6 +142,12 @@ export function DataTab({
           sql,
           datasourceId,
         })),
+    });
+  }, [registerDraft]);
+  useEffect(() => {
+    if (!active || !registerTab || !takePending) return;
+    const off = registerTab({
+      kind: 'query',
       apply: (c) => applyRef.current(c),
       dirty: () => dirtyRef.current,
     });

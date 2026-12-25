@@ -16,7 +16,7 @@ import {
   type SelectRenderPopup,
 } from '@gravity-ui/uikit';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/endpoints';
 import { errorMessage } from '../api/errors';
@@ -37,6 +37,7 @@ export function ParamField({ param, value, onChange, error, disabled, label }: P
   const { t } = useTranslation();
   const caption = (label ?? param.label) + (param.required && !label ? ' *' : '');
   const invalid = error ? ('invalid' as const) : undefined;
+  const errorId = `${useId()}-error`;
 
   switch (param.type) {
     case 'boolean':
@@ -48,9 +49,19 @@ export function ParamField({ param, value, onChange, error, disabled, label }: P
             disabled={disabled}
             content={caption}
             size="l"
+            controlProps={{
+              'aria-invalid': error ? true : undefined,
+              'aria-describedby': error ? errorId : undefined,
+            }}
           />
           {error && (
-            <Text color="danger" variant="body-short">
+            <Text
+              color="danger"
+              variant="body-short"
+              id={errorId}
+              className="cr-field-description"
+              data-testid="field-error"
+            >
               {error}
             </Text>
           )}

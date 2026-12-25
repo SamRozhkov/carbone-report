@@ -38,6 +38,7 @@ export function DataWorkspace({
         <ParamsTab
           template={tabProps.template}
           datasources={datasources}
+          testParams={tabProps.testParams}
           active={active && view === 'params'}
         />
       </div>

@@ -34,6 +34,25 @@ const workspaceTemplate = {
   ],
 } as TemplateAdminDetails;
 
+const checkTemplate = {
+  ...workspaceTemplate,
+  params: [
+    ...workspaceTemplate.params,
+    {
+      name: 'city',
+      label: 'Город',
+      type: 'query',
+      required: false,
+      defaultValue: null,
+      options: null,
+      sql: 'select name from cities where customer = :customer',
+      datasourceId: 'd1',
+      multiple: false,
+      dependsOn: ['customer'],
+    },
+  ],
+} as TemplateAdminDetails;
+
 async function clickAct(element: HTMLElement) {
   await act(async () => {
     await userEvent.click(element);
@@ -154,6 +173,32 @@ describe('TemplateEditorPage', () => {
     expect(screen.getByRole('button', { name: 'Отменить' })).toBeVisible();
   });
 
+  it('Проверить в Params использует тестовые значения, только что изменённые в Queries', async () => {
+    localStorage.setItem('cr-test-params-t1', JSON.stringify({ customer: 'Старое значение' }));
+    const { calls } = mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: checkTemplate },
+      { path: '/api/datasources/options', body: [] },
+      {
+        method: 'POST',
+        path: '/api/templates/t1/params/city/options',
+        body: { options: [{ value: 'Москва', label: 'Москва' }] },
+      },
+    ]);
+    renderRoute('/admin/templates/t1?tab=data');
+
+    const testValue = await screen.findByRole('textbox', { name: 'Клиент' });
+    expect(testValue).toHaveValue('Старое значение');
+    await replaceAct(testValue, 'Новое значение');
+    await clickAct(screen.getByRole('radio', { name: 'Параметры' }));
+    await clickAct(await screen.findByRole('button', { name: 'Проверить: параметр 2' }));
+
+    expect(await screen.findByText('Москва (Москва)')).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.endsWith('/params/city/options')).at(-1)?.body).toEqual({
+      params: { customer: 'Новое значение', city: null },
+    });
+  });
+
   it('черновик Settings сохраняется при переключении глобальных разделов', async () => {
     mockApi([
       adminMe,
@@ -169,6 +214,62 @@ describe('TemplateEditorPage', () => {
 
     expect(await screen.findByLabelText('Название шаблона')).toHaveValue('Черновик настроек');
     expect(screen.getByText('Есть несохранённые изменения')).toBeVisible();
+  });
+
+  it('AI draft сохраняет грязные Queries после переключения на Settings', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    let bridge: AssistantBridge | null = null;
+    function Probe() {
+      bridge = useAssistantBridge();
+      return null;
+    }
+    renderWithProviders(
+      <AssistantBridgeProvider>
+        <TemplateEditorPage />
+        <Probe />
+      </AssistantBridgeProvider>,
+      { route: '/admin/templates/t1?tab=data', path: '/admin/templates/:id' },
+    );
+
+    const key = await screen.findByRole('textbox', { name: 'Ключ запроса' });
+    await replaceAct(key, 'companyDraft');
+    await waitFor(() => expect(bridge!.editor?.templateId).toBe('t1'));
+    await clickAct(screen.getByRole('tab', { name: 'Настройки' }));
+
+    expect(bridge!.draft()?.queries).toEqual([
+      { key: 'companyDraft', mode: 'single', sql: 'select 1 as name', datasourceId: 'd1' },
+    ]);
+  });
+
+  it('AI draft сохраняет грязные Params после переключения на Queries', async () => {
+    mockApi([
+      adminMe,
+      { path: '/api/templates/t1', body: adminTemplate },
+      { path: '/api/datasources/options', body: [] },
+    ]);
+    let bridge: AssistantBridge | null = null;
+    function Probe() {
+      bridge = useAssistantBridge();
+      return null;
+    }
+    renderWithProviders(
+      <AssistantBridgeProvider>
+        <TemplateEditorPage />
+        <Probe />
+      </AssistantBridgeProvider>,
+      { route: '/admin/templates/t1?tab=params', path: '/admin/templates/:id' },
+    );
+
+    const label = await screen.findByRole('textbox', { name: 'Подпись параметра 1' });
+    await replaceAct(label, 'Период с');
+    await waitFor(() => expect(bridge!.editor?.templateId).toBe('t1'));
+    await clickAct(screen.getByRole('radio', { name: 'Запросы' }));
+
+    expect(bridge!.draft()?.params[0]).toMatchObject({ name: 'from', label: 'Период с' });
   });
 
   it('предпросмотр данных и PDF сохраняется при смене внутреннего и глобального раздела', async () => {

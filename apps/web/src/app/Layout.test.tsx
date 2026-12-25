@@ -233,7 +233,8 @@ describe('Layout: сгруппированная навигация', () => {
     const footerScope = within(footer as HTMLElement);
     const settings = footerScope.getByRole('button', { name: 'Настройки ассистента' });
     const panel = footerScope.getByRole('button', { name: 'Ассистент' });
-    expect(settings).toHaveAttribute('data-gn-composite-bar-item-id', 'assistant');
+    expect(panel).toHaveAttribute('data-gn-composite-bar-item-id', 'assistant-panel');
+    expect(settings).toHaveAttribute('data-gn-composite-bar-item-id', 'assistant-settings');
 
     await userEvent.click(panel);
     expect(await screen.findByRole('complementary', { name: 'Ассистент' })).toBeInTheDocument();

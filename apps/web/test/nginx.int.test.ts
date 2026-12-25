@@ -116,10 +116,15 @@ describe('образ web: nginx', () => {
     expect(await oo.text()).toBe('oo-stub /healthcheck');
     const page = await fetch(url(c, 80, '/'), { redirect: 'manual' });
     expect(page.status).toBe(200);
-    expect(page.headers.get('content-security-policy')).toContain("default-src 'self'");
-    expect(page.headers.get('content-security-policy')).toContain(
-      "script-src-attr 'unsafe-inline'",
-    );
+    const csp = page.headers.get('content-security-policy');
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src-attr 'unsafe-inline'");
+    const scriptSrc = csp
+      ?.split(';')
+      .map((directive) => directive.trim())
+      .find((directive) => directive.startsWith('script-src '));
+    expect(scriptSrc).toBe("script-src 'self'");
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
     expect(page.headers.get('strict-transport-security')).toBe('max-age=31536000');
     expect((await fetch(url(c, 80, '/internal/x'))).status).toBe(404);
     // За Ingress схему клиента отдаёт X-Forwarded-Proto; без заголовка — $scheme.

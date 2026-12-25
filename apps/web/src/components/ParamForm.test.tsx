@@ -143,6 +143,19 @@ describe('ParamForm', () => {
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ withVat: true }));
   });
 
+  it('ошибка boolean связана с флажком через стабильный id и aria-атрибуты', async () => {
+    renderWithProviders(
+      <Harness onChange={() => {}} errors={{ withVat: 'недопустимое значение флага' }} />,
+    );
+    const checkbox = await screen.findByRole('checkbox', { name: 'С НДС' });
+    const message = screen.getByText('недопустимое значение флага');
+    expect(message).toHaveAttribute('id', expect.any(String));
+    expect(message.id).not.toBe('');
+    expect(checkbox).toHaveAttribute('aria-invalid', 'true');
+    expect(checkbox).toHaveAttribute('aria-describedby', message.id);
+    expect(checkbox).toHaveAccessibleDescription('недопустимое значение флага');
+  });
+
   it('ошибки показываются у полей', async () => {
     renderWithProviders(
       <Harness onChange={() => {}} errors={{ company: 'обязательный параметр' }} />,

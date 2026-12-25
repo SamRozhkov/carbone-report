@@ -154,7 +154,7 @@ describe('мост', () => {
     expect(result.current.takePending('query')).toEqual([]);
   });
 
-  it('вкладка смонтирована — apply сразу; draft(): черновик вкладки, иначе saved()', () => {
+  it('вкладка смонтирована — apply сразу; persistent reader отдаёт черновик вместо saved()', () => {
     const { result } = renderHook(() => useAssistantBridge(), { wrapper });
     act(() => {
       result.current.registerEditor({
@@ -167,9 +167,12 @@ describe('мост', () => {
     expect(result.current.draft()).toEqual(saved);
     const apply = vi.fn();
     act(() => {
-      result.current.registerTab({
+      result.current.registerDraft({
         kind: 'query',
         draft: () => [{ key: 'x', mode: 'single', sql: 'select 3', datasourceId: DS_QUERY }],
+      });
+      result.current.registerTab({
+        kind: 'query',
         apply,
         dirty: () => false,
       });
@@ -179,6 +182,34 @@ describe('мост', () => {
     expect(result.current.draft()!.queries).toEqual([
       { key: 'x', mode: 'single', sql: 'select 3', datasourceId: DS_QUERY },
     ]);
+  });
+
+  it('persistent draft reader не зависит от active registration; stale cleanup не снимает замену', () => {
+    const { result } = renderHook(() => useAssistantBridge(), { wrapper });
+    act(() => {
+      result.current.registerEditor({
+        templateId: 't',
+        templateName: 'T',
+        saved: () => saved,
+        openTab: vi.fn(),
+      });
+    });
+    const reader = (sql: string) => ({
+      kind: 'query' as const,
+      draft: () => [{ key: 'draft', mode: 'list' as const, sql, datasourceId: DS }],
+    });
+    let offFirst = () => {};
+    let offSecond = () => {};
+    act(() => {
+      offFirst = result.current.registerDraft(reader('select first'));
+      offSecond = result.current.registerDraft(reader('select second'));
+    });
+    expect(result.current.draft()?.queries[0]?.sql).toBe('select second');
+
+    act(() => offFirst());
+    expect(result.current.draft()?.queries[0]?.sql).toBe('select second');
+    act(() => offSecond());
+    expect(result.current.draft()).toEqual(saved);
   });
 
   it('другая вкладка с несохранёнными правками — в очередь без переключения', () => {
@@ -195,7 +226,6 @@ describe('мост', () => {
     act(() => {
       result.current.registerTab({
         kind: 'param',
-        draft: () => [],
         apply: vi.fn(),
         dirty: () => true,
       });
@@ -259,7 +289,6 @@ describe('мост', () => {
     act(() => {
       result.current.registerTab({
         kind: 'param',
-        draft: () => [],
         apply: vi.fn(),
         dirty: () => false,
       });

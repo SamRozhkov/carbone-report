@@ -31,6 +31,30 @@ test('админ: запрос во вкладке «Данные», предп�
   await expect(page.getByText('Запросы сохранены')).toBeVisible();
   await expect(page.getByText('Есть несохранённые изменения')).toHaveCount(0);
 
+  const company = page.getByRole('combobox', { name: 'Компания *' });
+  const dependentOptions = page.waitForResponse(
+    (response) =>
+      /\/api\/templates\/[^/]+\/params\/invoiceId\/options$/.test(response.url()) &&
+      response.request().postDataJSON().params.companyId === 2,
+  );
+  await company.click();
+  await page.getByRole('option', { name: 'АО «Лютик»', exact: true }).click();
+  await dependentOptions;
+  await page.getByRole('radio', { name: 'Параметры' }).click();
+  const checked = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      /\/api\/templates\/[^/]+\/params\/invoiceId\/options$/.test(request.url()),
+  );
+  await page.getByRole('button', { name: 'Проверить: параметр 2' }).click();
+  expect((await checked).postDataJSON()).toEqual({ params: { companyId: 2, invoiceId: null } });
+  await expect(page.getByText('СЧ-002 (2)', { exact: true })).toBeVisible();
+
+  await page.getByRole('radio', { name: 'Запросы' }).click();
+  const invoice = page.getByRole('combobox', { name: 'Счёт *' });
+  await invoice.click();
+  await page.getByRole('option', { name: 'СЧ-002', exact: true }).click();
+  await expect(invoice).toContainText('СЧ-002');
   await page.getByRole('tab', { name: 'Результат' }).click();
   await page.getByRole('radio', { name: 'Предпросмотр' }).click();
   await page.getByRole('button', { name: 'Получить данные' }).click();

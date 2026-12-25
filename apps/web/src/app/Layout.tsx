@@ -180,7 +180,7 @@ function LayoutShell() {
           <>
             {me?.features?.assistant && (
               <FooterItem
-                id="assistant"
+                id="assistant-panel"
                 title={t('common:assistant.open')}
                 icon={Sparkles}
                 compact={isCompact}
@@ -191,7 +191,7 @@ function LayoutShell() {
             {isAdmin && (
               <FooterItem
                 {...item(
-                  'assistant',
+                  'assistant-settings',
                   t('common:nav.assistantSettings'),
                   Sparkles,
                   '/admin/assistant',

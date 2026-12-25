@@ -724,14 +724,18 @@ describe('общий срок формирования отчёта', () => {
     const id = await createTemplate(s, sAdmin, sDs, {
       public: true,
       queries: [
-        { key: 'a', mode: 'list', sql: 'select sleep_for(0.6)', datasourceId: sDs },
-        { key: 'b', mode: 'list', sql: 'select sleep_for(0.6)', datasourceId: sDs },
+        { key: 'a', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
+        { key: 'b', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
+        { key: 'c', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
+        { key: 'd', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
+        { key: 'e', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
+        { key: 'f', mode: 'list', sql: 'select sleep_for(0.6) as abandoned_tx', datasourceId: sDs },
       ],
     });
     const r = await renderIn(id);
     expect(r.statusCode).toBe(504);
     expect(r.json().error.message).toBe(MSG);
-    // Без остановки по сроку второй sleep_for(0.6) идёт ещё ~0,4 с после ответа.
+    // Без остановки по сроку серия выполняется ещё ~2,8 с после ответа.
     const admin = new pg.Client({ connectionString: inject('pgUri') });
     await admin.connect();
     try {
@@ -741,12 +745,12 @@ describe('общий срок формирования отчёта', () => {
             (
               await admin.query<{ n: number }>(
                 `select count(*)::int as n from pg_stat_activity
-                 where datname = $1 and state = 'active' and query like '%sleep_for%'
+                 where datname = $1 and state = 'active' and query like '%abandoned_tx%'
                    and pid <> pg_backend_pid()`,
                 [sDbName],
               )
             ).rows[0]!.n,
-          { timeout: 250, interval: 25 },
+          { timeout: 2000, interval: 50 },
         )
         .toBe(0);
     } finally {

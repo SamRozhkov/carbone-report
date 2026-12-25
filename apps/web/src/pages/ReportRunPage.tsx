@@ -17,6 +17,11 @@ import { formatDateTime } from '../lib/format';
 import { initialValues, isEmptyParam, pickParams } from '../lib/params';
 import { certificateState, myCertificateKey } from './SignaturePage';
 
+interface LastRunSnapshot {
+  values: ParamsInput;
+  labels: Record<string, string>;
+}
+
 export function ReportRunRoute() {
   const { id = '' } = useParams();
   return <ReportRunPage key={id} />;
@@ -33,7 +38,7 @@ export function ReportRunPage() {
   const t = template.data;
 
   const [values, setValues] = useState<ParamsInput>({});
-  const [lastRunValues, setLastRunValues] = useState<ParamsInput | null>(null);
+  const [lastRun, setLastRun] = useState<LastRunSnapshot | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [signature, setSignature] = useState<RunSignature | null>(null);
   const [signOpen, setSignOpen] = useState(false);
@@ -64,7 +69,7 @@ export function ReportRunPage() {
         .map((p) => [p.name, fromAssistant[p.name]!]),
     );
     setValues({ ...initialValues(t.params), ...declared });
-    setLastRunValues(null);
+    setLastRun(null);
     setRunId(null);
     setSignature(null);
     setSignOpen(false);
@@ -77,12 +82,39 @@ export function ReportRunPage() {
     mutationFn: (submittedValues: ParamsInput) =>
       api.reports.render(id, { params: submittedValues }),
     onSuccess: ({ runId }, submittedValues) => {
-      setLastRunValues(submittedValues);
+      const labels = Object.fromEntries(
+        t!.params.flatMap((p) => {
+          if (p.type !== 'select' && p.type !== 'query') return [];
+          const value = submittedValues[p.name];
+          if (isEmptyParam(value)) return [];
+          const options =
+            p.type === 'select'
+              ? p.options
+              : queryClient.getQueryData<ParamOptionsResult>([
+                  'param-options',
+                  t!.id,
+                  p.name,
+                  Object.fromEntries(
+                    p.dependsOn.map((name) => [name, submittedValues[name] ?? null]),
+                  ),
+                ])?.options;
+          const formatted = (Array.isArray(value) ? value : [value])
+            .map(
+              (item) =>
+                options?.find((option) => String(option.value) === String(item))?.label ??
+                String(item),
+            )
+            .join(', ');
+          return [[p.name, formatted] as const];
+        }),
+      );
+      setLastRun({ values: submittedValues, labels });
       setRunId(runId);
       setParamsEditing(false);
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ['runs'] }),
     onError: (e) => {
+      setParamsEditing(true);
       if (e instanceof ApiRequestError && e.code === 'VALIDATION') void template.refetch();
     },
   });
@@ -104,8 +136,8 @@ export function ReportRunPage() {
   const paramLike = unmatched.some(([k]) => k !== '_');
   const generalError = render.error && Object.keys(errors).length === 0 ? render.error : null;
   const paramsDirty =
-    lastRunValues !== null &&
-    JSON.stringify(pickParams(t.params, values)) !== JSON.stringify(lastRunValues);
+    lastRun !== null &&
+    JSON.stringify(pickParams(t.params, values)) !== JSON.stringify(lastRun.values);
   const paramsForm = (
     <form
       className="cr-form cr-run-form"
@@ -175,7 +207,7 @@ export function ReportRunPage() {
         </Text>
       )}
       <div className={`cr-run${runId ? ' cr-run_has-result' : ''}`}>
-        {lastRunValues !== null && (
+        {lastRun !== null && (
           <section className="cr-run-params" aria-label={tr('reports:run.paramsSummary')}>
             <div className="cr-run-params-head">
               <Text variant="subheader-2">{tr('reports:run.paramsSummary')}</Text>
@@ -191,33 +223,17 @@ export function ReportRunPage() {
             {!paramsEditing && (
               <dl className="cr-run-params-list">
                 {t.params.map((p) => {
-                  const value = lastRunValues[p.name];
+                  const value = lastRun.values[p.name];
+                  const label = lastRun.labels[p.name];
                   let formatted: string;
-                  if (isEmptyParam(value)) {
+                  if (label !== undefined) {
+                    formatted = label;
+                  } else if (isEmptyParam(value)) {
                     formatted = tr('reports:run.emptyValue');
                   } else if (typeof value === 'boolean') {
                     formatted = tr(value ? 'reports:run.yes' : 'reports:run.no');
                   } else {
-                    const options =
-                      p.type === 'select'
-                        ? p.options
-                        : p.type === 'query'
-                          ? queryClient.getQueryData<ParamOptionsResult>([
-                              'param-options',
-                              t.id,
-                              p.name,
-                              Object.fromEntries(
-                                p.dependsOn.map((name) => [name, lastRunValues[name] ?? null]),
-                              ),
-                            ])?.options
-                          : undefined;
-                    formatted = (Array.isArray(value) ? value : [value])
-                      .map(
-                        (item) =>
-                          options?.find((option) => String(option.value) === String(item))?.label ??
-                          String(item),
-                      )
-                      .join(', ');
+                    formatted = (Array.isArray(value) ? value : [value]).map(String).join(', ');
                   }
                   return (
                     <div key={p.name}>
@@ -365,7 +381,7 @@ export function ReportRunPage() {
             )}
           </section>
         )}
-        {lastRunValues === null && paramsForm}
+        {lastRun === null && paramsForm}
       </div>
     </>
   );

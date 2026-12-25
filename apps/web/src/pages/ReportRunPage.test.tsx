@@ -268,7 +268,7 @@ describe('ReportRunPage', () => {
     expect(screen.getByRole('combobox', { name: 'Города *' })).toHaveTextContent('Архангельск');
   });
 
-  it('сводка зависимого query-параметра использует родителя и label последнего запуска', async () => {
+  it('сводка зависимого query-параметра сохраняет label последнего запуска после изменения cache', async () => {
     const withDependentQuery = {
       ...template,
       params: [
@@ -313,12 +313,13 @@ describe('ReportRunPage', () => {
       },
       { method: 'POST', path: '/api/reports/t1/render', status: 201, body: { runId: 'r1' } },
     ]);
-    renderRoute('/reports/t1');
+    const { queryClient } = renderRoute('/reports/t1');
     const child = await screen.findByRole('combobox', { name: 'Зависимый параметр *' });
     await pickOption(child, 'Вариант последнего запуска');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Сформировать' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
     const summary = await screen.findByRole('region', { name: 'Параметры отчёта' });
+    expect(within(summary).getByText('Вариант последнего запуска')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
     const parent = screen.getByRole('combobox', { name: 'Родитель *' });
@@ -333,11 +334,15 @@ describe('ReportRunPage', () => {
       ).toBe(true),
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'Сформировать' })).toBeEnabled());
+    queryClient.setQueryData(['param-options', 't1', 'child', { parent: 'a' }], {
+      options: [{ value: 1, label: 'Заменённый label' }],
+    });
     await collapseParams();
 
     expect(within(summary).getByText('Исходный родитель')).toBeInTheDocument();
     expect(within(summary).queryByText('Черновой родитель')).not.toBeInTheDocument();
     expect(within(summary).getByText('Вариант последнего запуска')).toBeInTheDocument();
+    expect(within(summary).queryByText('Заменённый label')).not.toBeInTheDocument();
     expect(within(summary).queryByText('Вариант чернового родителя')).not.toBeInTheDocument();
     expect(within(summary).queryByText('1')).not.toBeInTheDocument();
   });
@@ -536,6 +541,44 @@ describe('ReportRunPage', () => {
     expect(
       screen.queryByText(/текущий отчёт сформирован с прежними значениями/),
     ).not.toBeInTheDocument();
+  });
+
+  it('ошибка повторного запуска раскрывает панель, свёрнутую во время pending', async () => {
+    let attempt = 0;
+    mockApi([
+      userMe,
+      { path: '/api/templates/t1', body: template },
+      {
+        method: 'POST',
+        path: '/api/reports/t1/render',
+        handler: () =>
+          ++attempt === 1
+            ? { status: 201, body: { runId: 'r1' } }
+            : {
+                status: 502,
+                body: { error: { code: 'CARBONE_ERROR', message: 'ошибка генерации: boom' } },
+              },
+      },
+    ]);
+    renderRoute('/reports/t1');
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Компания *' }), 'X');
+    await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    await screen.findByTitle('Предпросмотр отчёта');
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+
+    const release = holdRequests('/api/reports/t1/render');
+    await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Сформировать' })).toHaveClass('g-button_loading'),
+    );
+    await collapseParams();
+    expect(screen.queryByRole('textbox', { name: 'Компания *' })).not.toBeInTheDocument();
+
+    release();
+    expect(await screen.findByText('ошибка генерации: boom')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Компания *' })).toHaveValue('X');
+    expect(screen.getByRole('button', { name: 'Скрыть параметры' })).toBeInTheDocument();
+    expect(screen.queryByTitle('Предпросмотр отчёта')).not.toBeInTheDocument();
   });
 
   it('«Сохранить как DOCX»: спиннер на нажатой кнопке до готовности файла, затем triggerDownload', async () => {

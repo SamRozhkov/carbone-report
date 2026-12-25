@@ -1,5 +1,5 @@
 import type { ParamOptionsResult, ParamsInput, RunSignature } from '@carbone-reports/shared';
-import { Alert, Button, Link, Loader, Text } from '@gravity-ui/uikit';
+import { Alert, Button, Disclosure, Link, Loader, Text } from '@gravity-ui/uikit';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -33,6 +33,7 @@ export function ReportRunPage() {
   const t = template.data;
 
   const [values, setValues] = useState<ParamsInput>({});
+  const [lastRunValues, setLastRunValues] = useState<ParamsInput | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [signature, setSignature] = useState<RunSignature | null>(null);
   const [signOpen, setSignOpen] = useState(false);
@@ -63,6 +64,7 @@ export function ReportRunPage() {
         .map((p) => [p.name, fromAssistant[p.name]!]),
     );
     setValues({ ...initialValues(t.params), ...declared });
+    setLastRunValues(null);
     setRunId(null);
     setSignature(null);
     setSignOpen(false);
@@ -72,8 +74,10 @@ export function ReportRunPage() {
 
   // Формата при формировании нет (§24.1): сервер сохраняет снимок и собирает PDF для просмотра.
   const render = useMutation({
-    mutationFn: () => api.reports.render(id, { params: pickParams(t!.params, values) }),
-    onSuccess: ({ runId }) => {
+    mutationFn: (submittedValues: ParamsInput) =>
+      api.reports.render(id, { params: submittedValues }),
+    onSuccess: ({ runId }, submittedValues) => {
+      setLastRunValues(submittedValues);
       setRunId(runId);
       setParamsEditing(false);
     },
@@ -99,6 +103,61 @@ export function ReportRunPage() {
   const unmatched = Object.entries(errors).filter(([k]) => !declared.has(k));
   const paramLike = unmatched.some(([k]) => k !== '_');
   const generalError = render.error && Object.keys(errors).length === 0 ? render.error : null;
+  const paramsDirty =
+    lastRunValues !== null &&
+    JSON.stringify(pickParams(t.params, values)) !== JSON.stringify(lastRunValues);
+  const paramsForm = (
+    <form
+      className="cr-form cr-run-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setRunId(null);
+        setSignature(null);
+        download.reset();
+        const submittedValues = pickParams(t.params, values);
+        render.mutate(submittedValues);
+      }}
+    >
+      {t.params.length === 0 && <Text color="secondary">{tr('reports:run.noParams')}</Text>}
+      <ParamForm
+        templateId={t.id}
+        params={t.params}
+        values={values}
+        onChange={setValues}
+        errors={errors}
+        disabled={render.isPending}
+        collapseOptional
+        onOptionsLoadingChange={setOptionsLoading}
+      />
+      <ErrorAlert error={generalError} />
+      {unmatched.length > 0 && (
+        <Alert
+          theme="danger"
+          title={paramLike ? tr('reports:run.paramsChanged') : undefined}
+          message={unmatched.map(([k, m]) => (k === '_' ? m : `${k}: ${m}`)).join('; ')}
+        />
+      )}
+      <div className="cr-run-actions">
+        <div className="cr-run-action-reason">
+          {optionsLoading && (
+            <Text color="secondary" id={optionsLoadingId}>
+              {tr('reports:run.optionsLoading')}
+            </Text>
+          )}
+        </div>
+        <Button
+          view="action"
+          size="l"
+          type="submit"
+          loading={render.isPending}
+          disabled={optionsLoading}
+          aria-describedby={optionsLoading ? optionsLoadingId : undefined}
+        >
+          {tr('reports:run.generate')}
+        </Button>
+      </div>
+    </form>
+  );
 
   return (
     <>
@@ -116,6 +175,64 @@ export function ReportRunPage() {
         </Text>
       )}
       <div className={`cr-run${runId ? ' cr-run_has-result' : ''}`}>
+        {lastRunValues !== null && (
+          <section className="cr-run-params" aria-label={tr('reports:run.paramsSummary')}>
+            <div className="cr-run-params-head">
+              <Text variant="subheader-2">{tr('reports:run.paramsSummary')}</Text>
+            </div>
+            <Disclosure
+              expanded={paramsEditing}
+              onUpdate={setParamsEditing}
+              keepMounted={false}
+              summary={tr(paramsEditing ? 'reports:run.hideParams' : 'reports:run.editParams')}
+            >
+              {paramsForm}
+            </Disclosure>
+            {!paramsEditing && (
+              <dl className="cr-run-params-list">
+                {t.params.map((p) => {
+                  const value = lastRunValues[p.name];
+                  let formatted: string;
+                  if (isEmptyParam(value)) {
+                    formatted = tr('reports:run.emptyValue');
+                  } else if (typeof value === 'boolean') {
+                    formatted = tr(value ? 'reports:run.yes' : 'reports:run.no');
+                  } else {
+                    const options =
+                      p.type === 'select'
+                        ? p.options
+                        : p.type === 'query'
+                          ? queryClient.getQueryData<ParamOptionsResult>([
+                              'param-options',
+                              t.id,
+                              p.name,
+                              Object.fromEntries(
+                                p.dependsOn.map((name) => [name, lastRunValues[name] ?? null]),
+                              ),
+                            ])?.options
+                          : undefined;
+                    formatted = (Array.isArray(value) ? value : [value])
+                      .map(
+                        (item) =>
+                          options?.find((option) => String(option.value) === String(item))?.label ??
+                          String(item),
+                      )
+                      .join(', ');
+                  }
+                  return (
+                    <div key={p.name}>
+                      <dt>{p.label}</dt>
+                      <dd>{formatted}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
+            {paramsDirty && (
+              <Alert theme="warning" message={tr('reports:run.paramsDraftChanged')} />
+            )}
+          </section>
+        )}
         {runId && (
           <section className="cr-run-result" aria-label={tr('reports:run.ready')}>
             <div className="cr-page-header">
@@ -248,104 +365,7 @@ export function ReportRunPage() {
             )}
           </section>
         )}
-        {!runId || paramsEditing ? (
-          <form
-            className="cr-form cr-run-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setRunId(null);
-              setSignature(null);
-              download.reset();
-              render.mutate();
-            }}
-          >
-            {t.params.length === 0 && <Text color="secondary">{tr('reports:run.noParams')}</Text>}
-            <ParamForm
-              templateId={t.id}
-              params={t.params}
-              values={values}
-              onChange={setValues}
-              errors={errors}
-              disabled={render.isPending}
-              collapseOptional
-              onOptionsLoadingChange={setOptionsLoading}
-            />
-            <ErrorAlert error={generalError} />
-            {unmatched.length > 0 && (
-              <Alert
-                theme="danger"
-                title={paramLike ? tr('reports:run.paramsChanged') : undefined}
-                message={unmatched.map(([k, m]) => (k === '_' ? m : `${k}: ${m}`)).join('; ')}
-              />
-            )}
-            <div className="cr-run-actions">
-              <div className="cr-run-action-reason">
-                {optionsLoading && (
-                  <Text color="secondary" id={optionsLoadingId}>
-                    {tr('reports:run.optionsLoading')}
-                  </Text>
-                )}
-              </div>
-              <Button
-                view="action"
-                size="l"
-                type="submit"
-                loading={render.isPending}
-                disabled={optionsLoading}
-                aria-describedby={optionsLoading ? optionsLoadingId : undefined}
-              >
-                {tr('reports:run.generate')}
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <section className="cr-run-params" aria-label={tr('reports:run.paramsSummary')}>
-            <div className="cr-run-params-head">
-              <Text variant="subheader-2">{tr('reports:run.paramsSummary')}</Text>
-              <Button view="outlined" onClick={() => setParamsEditing(true)}>
-                {tr('reports:run.editParams')}
-              </Button>
-            </div>
-            <dl className="cr-run-params-list">
-              {t.params.map((p) => {
-                const value = values[p.name];
-                let formatted: string;
-                if (isEmptyParam(value)) {
-                  formatted = tr('reports:run.emptyValue');
-                } else if (typeof value === 'boolean') {
-                  formatted = tr(value ? 'reports:run.yes' : 'reports:run.no');
-                } else {
-                  const options =
-                    p.type === 'select'
-                      ? p.options
-                      : p.type === 'query'
-                        ? queryClient.getQueryData<ParamOptionsResult>([
-                            'param-options',
-                            t.id,
-                            p.name,
-                            Object.fromEntries(
-                              p.dependsOn.map((name) => [name, values[name] ?? null]),
-                            ),
-                          ])?.options
-                        : undefined;
-                  formatted = (Array.isArray(value) ? value : [value])
-                    .map(
-                      (item) =>
-                        options?.find((option) => String(option.value) === String(item))?.label ??
-                        String(item),
-                    )
-                    .join(', ');
-                }
-                return (
-                  <div key={p.name}>
-                    <dt>{p.label}</dt>
-                    <dd>{formatted}</dd>
-                  </div>
-                );
-              })}
-            </dl>
-          </section>
-        )}
+        {lastRunValues === null && paramsForm}
       </div>
     </>
   );

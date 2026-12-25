@@ -22,6 +22,8 @@
     "advanced": "其他参数（{{count}}）",
     "paramsSummary": "报表参数",
     "editParams": "编辑参数",
+    "hideParams": "隐藏参数",
+    "paramsDraftChanged": "参数已更改——当前报表使用先前的值生成",
     "emptyValue": "—",
     "yes": "是",
     "no": "否",

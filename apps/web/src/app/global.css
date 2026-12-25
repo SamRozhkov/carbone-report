@@ -182,8 +182,7 @@ body {
   align-items: start;
 }
 
-.cr-run-form,
-.cr-run-params {
+.cr-run-form {
   width: 100%;
   max-width: var(--cr-form-max-width);
 }
@@ -193,8 +192,11 @@ body {
 }
 
 .cr-run-params {
-  padding-top: var(--g-spacing-4);
-  border-top: 1px solid var(--g-color-line-generic);
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--g-spacing-4);
+  border: 1px solid var(--g-color-line-generic);
+  border-radius: 8px;
 }
 
 .cr-run-params-head {

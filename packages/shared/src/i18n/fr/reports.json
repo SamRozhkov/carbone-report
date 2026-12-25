@@ -22,6 +22,8 @@
     "advanced": "Paramètres supplémentaires ({{count}})",
     "paramsSummary": "Paramètres du rapport",
     "editParams": "Modifier les paramètres",
+    "hideParams": "Masquer les paramètres",
+    "paramsDraftChanged": "Les paramètres ont changé — le rapport actuel a été généré avec les valeurs précédentes",
     "emptyValue": "—",
     "yes": "oui",
     "no": "non",

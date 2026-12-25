@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { loadCades } from '../lib/cades';
@@ -63,6 +63,18 @@ async function formAndRender(): Promise<HTMLElement> {
   return screen.findByRole('group', { name: 'Сохранить как' });
 }
 
+function finishParamsTransition(toggle: HTMLElement): void {
+  const content = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+  // jsdom не генерирует animationend, которого ждёт Disclosure перед размонтированием содержимого.
+  if (content) fireEvent.animationEnd(content);
+}
+
+async function collapseParams(): Promise<void> {
+  const toggle = screen.getByRole('button', { name: 'Скрыть параметры' });
+  await userEvent.click(toggle);
+  finishParamsTransition(toggle);
+}
+
 describe('ReportRunPage', () => {
   it('Word-шаблон: PDF-просмотр, «Сохранить как» PDF/DOCX/ODT, основная — по defaultOutput; тело без format', async () => {
     const { calls } = mockApi([
@@ -98,7 +110,7 @@ describe('ReportRunPage', () => {
     });
   });
 
-  it('после запуска результат первый; сводка и возврат к форме сохраняют все значения', async () => {
+  it('после запуска панель над результатом; форма раскрывается без потери PDF и значений', async () => {
     mockApi([
       userMe,
       { path: '/api/templates/t1', body: template },
@@ -121,7 +133,7 @@ describe('ReportRunPage', () => {
 
     const result = await screen.findByRole('region', { name: 'Отчёт готов' });
     const summary = screen.getByRole('region', { name: 'Параметры отчёта' });
-    expect(result.compareDocumentPosition(summary)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(summary.compareDocumentPosition(result)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByRole('textbox', { name: 'Компания *' })).not.toBeInTheDocument();
     expect(within(summary).getByText('ООО Ромашка')).toBeInTheDocument();
     expect(within(summary).getByText('12')).toBeInTheDocument();
@@ -133,6 +145,56 @@ describe('ReportRunPage', () => {
     await userEvent.click(screen.getByText('Дополнительные параметры (1)'));
     expect(screen.getByRole('spinbutton', { name: 'Лимит' })).toHaveDisplayValue('12');
     expect(screen.getByTitle('Предпросмотр отчёта')).toBeInTheDocument();
+  });
+
+  it('сохраняет черновик при сворачивании, показывает расхождение и сворачивается после повторного запуска', async () => {
+    let attempt = 0;
+    const { calls } = mockApi([
+      userMe,
+      { path: '/api/templates/t1', body: template },
+      {
+        method: 'POST',
+        path: '/api/reports/t1/render',
+        handler: () => ({ status: 201, body: { runId: `r${++attempt}` } }),
+      },
+    ]);
+    renderRoute('/reports/t1');
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Компания *' }), 'ООО Ромашка');
+    await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    const summary = await screen.findByRole('region', { name: 'Параметры отчёта' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    const company = screen.getByRole('textbox', { name: 'Компания *' });
+    await userEvent.clear(company);
+    await userEvent.type(company, 'Черновик');
+    await collapseParams();
+
+    expect(screen.queryByRole('textbox', { name: 'Компания *' })).not.toBeInTheDocument();
+    expect(within(summary).getByText('ООО Ромашка')).toBeInTheDocument();
+    expect(within(summary).queryByText('Черновик')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Параметры изменены — текущий отчёт сформирован с прежними значениями'),
+    ).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    expect(screen.getByRole('textbox', { name: 'Компания *' })).toHaveValue('Черновик');
+    await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    await waitFor(() =>
+      expect(screen.getByTitle('Предпросмотр отчёта')).toHaveAttribute(
+        'src',
+        '/api/runs/r2/file?format=pdf&inline=1',
+      ),
+    );
+    finishParamsTransition(screen.getByRole('button', { name: 'Изменить параметры' }));
+
+    expect(screen.queryByRole('textbox', { name: 'Компания *' })).not.toBeInTheDocument();
+    expect(within(summary).getByText('Черновик')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/текущий отчёт сформирован с прежними значениями/),
+    ).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/api/reports/t1/render').at(-1)?.body).toEqual({
+      params: { company: 'Черновик', limit: 5 },
+    });
   });
 
   it('сводка показывает labels select/query, включая массив, а render сохраняет raw values', async () => {
@@ -204,6 +266,80 @@ describe('ReportRunPage', () => {
     expect(screen.getByRole('combobox', { name: 'Статус *' })).toHaveTextContent('Новый');
     expect(screen.getByRole('combobox', { name: 'Города *' })).toHaveTextContent('Мурманск');
     expect(screen.getByRole('combobox', { name: 'Города *' })).toHaveTextContent('Архангельск');
+  });
+
+  it('сводка зависимого query-параметра использует родителя и label последнего запуска', async () => {
+    const withDependentQuery = {
+      ...template,
+      params: [
+        {
+          name: 'parent',
+          label: 'Родитель',
+          type: 'select',
+          required: true,
+          defaultValue: 'a',
+          options: [
+            { value: 'a', label: 'Исходный родитель' },
+            { value: 'b', label: 'Черновой родитель' },
+          ],
+        },
+        {
+          name: 'child',
+          label: 'Зависимый параметр',
+          type: 'query',
+          required: true,
+          defaultValue: null,
+          options: null,
+          sql: null,
+          multiple: false,
+          dependsOn: ['parent'],
+        },
+      ],
+    };
+    const { calls } = mockApi([
+      userMe,
+      { path: '/api/templates/t1', body: withDependentQuery },
+      {
+        method: 'POST',
+        path: '/api/templates/t1/params/child/options',
+        handler: (req) => ({
+          body: {
+            options:
+              (req.body as { params: { parent: string } }).params.parent === 'a'
+                ? [{ value: 1, label: 'Вариант последнего запуска' }]
+                : [{ value: 2, label: 'Вариант чернового родителя' }],
+          },
+        }),
+      },
+      { method: 'POST', path: '/api/reports/t1/render', status: 201, body: { runId: 'r1' } },
+    ]);
+    renderRoute('/reports/t1');
+    const child = await screen.findByRole('combobox', { name: 'Зависимый параметр *' });
+    await pickOption(child, 'Вариант последнего запуска');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сформировать' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+    const summary = await screen.findByRole('region', { name: 'Параметры отчёта' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    const parent = screen.getByRole('combobox', { name: 'Родитель *' });
+    await pickOption(parent, 'Черновой родитель');
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.path === '/api/templates/t1/params/child/options' &&
+            (c.body as { params: { parent: string } }).params.parent === 'b',
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сформировать' })).toBeEnabled());
+    await collapseParams();
+
+    expect(within(summary).getByText('Исходный родитель')).toBeInTheDocument();
+    expect(within(summary).queryByText('Черновой родитель')).not.toBeInTheDocument();
+    expect(within(summary).getByText('Вариант последнего запуска')).toBeInTheDocument();
+    expect(within(summary).queryByText('Вариант чернового родителя')).not.toBeInTheDocument();
+    expect(within(summary).queryByText('1')).not.toBeInTheDocument();
   });
 
   it('Excel-шаблон: PDF, XLSX, ODS; основная — XLSX (defaultOutput); просмотр всё равно PDF', async () => {
@@ -348,7 +484,7 @@ describe('ReportRunPage', () => {
     );
   });
 
-  it('после неудачной генерации прежний предпросмотр убирается', async () => {
+  it('после повторной ошибки панель раскрыта, PDF убран, снимок сохранён и сброшен новыми assistantParams', async () => {
     let attempt = 0;
     mockApi([
       userMe,
@@ -365,14 +501,41 @@ describe('ReportRunPage', () => {
               },
       },
     ]);
-    renderRoute('/reports/t1');
+    const { router } = renderRoute('/reports/t1');
     await userEvent.type(await screen.findByRole('textbox', { name: 'Компания *' }), 'X');
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
     await screen.findByTitle('Предпросмотр отчёта');
     await userEvent.click(screen.getByRole('button', { name: 'Изменить параметры' }));
+    const company = screen.getByRole('textbox', { name: 'Компания *' });
+    await userEvent.clear(company);
+    await userEvent.type(company, 'Черновик');
     await userEvent.click(screen.getByRole('button', { name: 'Сформировать' }));
+
     expect(await screen.findByText('ошибка генерации: boom')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Компания *' })).toHaveValue('Черновик');
+    expect(screen.getByRole('button', { name: 'Скрыть параметры' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Параметры отчёта' })).toBeInTheDocument();
     expect(screen.queryByTitle('Предпросмотр отчёта')).not.toBeInTheDocument();
+
+    await collapseParams();
+    const summary = screen.getByRole('region', { name: 'Параметры отчёта' });
+    expect(within(summary).getByText('X')).toBeInTheDocument();
+    expect(within(summary).queryByText('Черновик')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Параметры изменены — текущий отчёт сформирован с прежними значениями'),
+    ).toBeVisible();
+
+    await router.navigate('/reports/t1', {
+      state: { assistantParams: { company: 'Из ассистента' } },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Компания *' })).toHaveValue('Из ассистента'),
+    );
+    expect(screen.queryByRole('region', { name: 'Параметры отчёта' })).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Предпросмотр отчёта')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/текущий отчёт сформирован с прежними значениями/),
+    ).not.toBeInTheDocument();
   });
 
   it('«Сохранить как DOCX»: спиннер на нажатой кнопке до готовности файла, затем triggerDownload', async () => {
